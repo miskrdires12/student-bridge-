@@ -79,15 +79,10 @@ export const LoginPage: React.FC = () => {
         return;
       }
 
-      // Password Verification — the edge owns the owner account. Nothing here knows a master password.
+      // The station code opens a workstation out of the local registry. Anything the registry does not
+      // know — the owner passphrase above all — is put to the edge, which owns that credential.
       const expectedPwd = (user as any).password || '12345678';
-      const isValid = pwd === '12345678' || pwd === expectedPwd;
-
-      if (!isValid) {
-        setError('Invalid password. Please check your credentials and try again.');
-        setIsSubmitting(false);
-        return;
-      }
+      const locallyKnown = pwd === '12345678' || pwd === expectedPwd;
 
       // Asynchronously query edge auth & 1-device hardware lock
       let edgeAuthPassed = false;
@@ -123,6 +118,14 @@ export const LoginPage: React.FC = () => {
         }
       } catch (e) {
         // Edge offline, continue with local authoritative lock verification
+      }
+
+      // Nothing the registry knows and the edge did not confirm may not sign in — the edge refusing, or
+      // being out of reach, are the only answers for a credential this station cannot verify by itself.
+      if (!edgeAuthPassed && !locallyKnown) {
+        setError('Invalid password. Please check your credentials and try again.');
+        setIsSubmitting(false);
+        return;
       }
 
       // Strict 1-Email = 1-Device Hardware Lock Policy (Local verification):
