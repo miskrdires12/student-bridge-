@@ -2115,7 +2115,10 @@ async function gateFrozenWrite(env, url, method) {
 const OWNER_ONLY_PREFIXES = [
   "/api/system/lockdown",
   "/api/devices",
-  "/api/audit-logs"
+  "/api/audit-logs",
+  // Who runs the system: every operator email, role and bound terminal. A station that sends records
+  // has no use for it, and it is the map someone who steals a station password would want.
+  "/api/users"
 ];
 const OWNER_ONLY_WRITES = [
   "/api/settings",
@@ -4358,6 +4361,12 @@ export default {
     if (url.pathname === "/data" || url.pathname.startsWith("/data/")) {
       const dataCaller = await authenticateRequest(request);
       if (!dataCaller || dataCaller.authLevel !== "token") return new Response(null, { status: 404 });
+      // The account file is the one asset a browser never asks for: the console keeps its operators in
+      // its own registry, and this edge reads the copy straight from the bundle. Only the owner may pull it.
+      if (url.pathname !== "/data/students.json") {
+        const dataGate = await requireOwnerSession(dataCaller, env);
+        if (dataGate) return new Response(null, { status: 404 });
+      }
     }
 
     // Superseded build artifacts: the old single-file app, its generator scripts and its .bak snapshots.
