@@ -338,7 +338,7 @@ export function DatabaseClient({
 
   // Export filtered logs to CSV
   const handleExportCSV = async () => {
-    if (!(await ensureDownloadGrant())) return;
+    if ((await ensureDownloadGrant()) === null) return;
     if (filteredLogs.length === 0) return;
 
     const headers = ["Timestamp", "Action", "EntityType", "Operator", "Role", "IPAddress", "Metadata"];
@@ -364,7 +364,7 @@ export function DatabaseClient({
 
   // Export filtered logs to JSON
   const handleExportJSON = async () => {
-    if (!(await ensureDownloadGrant())) return;
+    if ((await ensureDownloadGrant()) === null) return;
     if (filteredLogs.length === 0) return;
 
     const jsonContent = JSON.stringify(filteredLogs, null, 2);

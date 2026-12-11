@@ -1393,7 +1393,7 @@ export const ReceiverStudentsPage: React.FC = () => {
   // Single Student Photo Download (Direct Native Download via Edge Proxy or Blob)
   const downloadSinglePhoto = async (s: Student, e?: React.MouseEvent) => {
     const grant = await ensureDownloadGrant();
-    if (!grant) return;
+    if (grant === null) return;
     if (e) e.stopPropagation();
     const photoUrl = getPhotoUrl(s.photoPath || s.previewPath || s.thumbnailPath);
     if (!photoUrl) {
@@ -1457,7 +1457,7 @@ export const ReceiverStudentsPage: React.FC = () => {
 
   // Single Student QR Code Download (PNG - Token strictly JSON payload)
   const downloadSingleQr = async (s: Student, e?: React.MouseEvent) => {
-    if (!(await ensureDownloadGrant())) return;
+    if ((await ensureDownloadGrant()) === null) return;
     if (e) e.stopPropagation();
     try {
       const qrPayload = generateStudentQrToken(s);
@@ -1479,7 +1479,7 @@ export const ReceiverStudentsPage: React.FC = () => {
 
   // Bulk Selected Photos Download (ZIP with Progress)
   const downloadSelectedPhotosZip = async (customTargets?: Student[]) => {
-    if (!(await ensureDownloadGrant())) return;
+    if ((await ensureDownloadGrant()) === null) return;
     const targets = customTargets || (selectedIds.size > 0 ? students.filter(s => selectedIds.has(s.studentId)) : filtered);
     if (targets.length === 0) {
       alert('No student records selected or available for Photo ZIP export.');
@@ -1570,7 +1570,7 @@ export const ReceiverStudentsPage: React.FC = () => {
 
   // Bulk Selected QR Codes Download (ZIP with Progress - Token strictly JSON payload)
   const downloadSelectedQrsZip = async () => {
-    if (!(await ensureDownloadGrant())) return;
+    if ((await ensureDownloadGrant()) === null) return;
     const targets = students.filter(s => selectedIds.has(s.studentId));
     if (targets.length === 0) {
       alert('Please select at least one student from the table.');
@@ -1689,7 +1689,7 @@ export const ReceiverStudentsPage: React.FC = () => {
 
   // CSV Export (.csv with Progress - strictly formatted headers and Desktop photo path)
   const exportCsv = async (onlySelected: boolean = false) => {
-    if (!(await ensureDownloadGrant())) return;
+    if ((await ensureDownloadGrant()) === null) return;
     const targets = onlySelected
       ? students.filter(s => selectedIds.has(s.studentId))
       : filtered;

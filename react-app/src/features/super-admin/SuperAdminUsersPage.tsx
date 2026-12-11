@@ -204,7 +204,7 @@ export const SuperAdminUsersPage: React.FC = () => {
   };
 
   const handleExportCSV = async () => {
-    if (!(await ensureDownloadGrant())) return;
+    if ((await ensureDownloadGrant()) === null) return;
     const headers = ['Username', 'Email', 'Role', 'Branch', 'School', 'Bound Device', 'Active Today', 'Total Records', 'Status'];
     const rows = filteredUsers.map(u => {
       const m = metricFor(u);

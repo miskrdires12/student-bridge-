@@ -98,7 +98,7 @@ export const SenderPayrollPage: React.FC = () => {
 
   const exportCsv = async () => {
     if (!data) return;
-    if (!(await ensureDownloadGrant())) return;
+    if ((await ensureDownloadGrant()) === null) return;
     const head = ['Sender', 'Account id', 'Role', 'Branch', 'School', 'Today', 'This week', 'This month', `Range ${data.range?.from}..${data.range?.to}`, 'Needs review', 'Review reasons', 'Spelling variants', 'Sender ids on the rows'];
     const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const lines = [head.map(esc).join(',')];

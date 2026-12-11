@@ -13,7 +13,7 @@ export const AdminReportsPage: React.FC = () => {
   const users = getUsers();
 
   const handleDownloadReport = async (reportName: string) => {
-    if (!(await ensureDownloadGrant())) return;
+    if ((await ensureDownloadGrant()) === null) return;
     setDownloadedReport(reportName);
     setTimeout(() => setDownloadedReport(null), 3000);
 

@@ -207,7 +207,7 @@ export const AdminSendersPage: React.FC = () => {
   };
 
   const handleExportCsv = async () => {
-    if (!(await ensureDownloadGrant())) return;
+    if ((await ensureDownloadGrant()) === null) return;
     const header = ['Username', 'Email', 'Role', 'Station', 'Bound Device', 'Active Today', 'Total Records', 'Terminal Status'];
     const rows = filteredUsers.map(u => {
       const m = metricFor(u);

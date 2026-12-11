@@ -2232,6 +2232,11 @@ async function requireDownloadGrant(request, url, env) {
   const sessionGate = requireTokenSession(user);
   if (sessionGate) return sessionGate;
 
+  // A signed-in station downloads freely while the system is open. The passphrase is what the owner
+  // charges for carrying data out during a freeze, so it is only asked for once the freeze is on.
+  const freezeAtDownload = await readLockdownState(env);
+  if (freezeAtDownload.frozen !== true) return null;
+
   // The grant belongs to the session that earned it, so a download link that escapes the console cannot
   // be replayed by someone who never typed the passphrase.
   const grant = await readDownloadGrant(request, url);
@@ -8644,12 +8649,13 @@ export default {
 
         // The role the session carries is the role the account has, with one exception: the owner list.
         // Two things used to happen here. A named address outside the accounts table was handed
-        // SUPER_ADMIN, and any stored ADMIN role passed straight through. Both meant a second person
-        // could run the system. Outside the owner list the ceiling is now a desk that edits records.
+        // SUPER_ADMIN, and any stored role passed straight through. Only the second is right: an admin
+        // desk runs the console, but SUPER_ADMIN — which is the whole system — belongs to the owner list
+        // alone, so a stale or forged SUPER_ADMIN label resolves down to a desk that edits records.
         let resolvedRole = user.role || "SENDER";
         if (isOwnerAccount) {
           resolvedRole = "SUPER_ADMIN";
-        } else if (resolvedRole === "SUPER_ADMIN" || resolvedRole === "ADMIN") {
+        } else if (resolvedRole === "SUPER_ADMIN") {
           resolvedRole = "RECEIVER";
         }
 
@@ -8899,6 +8905,19 @@ export default {
           const emailLower = (body.email || "").toLowerCase().trim();
           const usernameLower = (body.username || "").toLowerCase().trim();
           const userId = body.id || ("usr-" + Date.now().toString(36));
+
+          // SUPER_ADMIN is not an assignable label, it is the owner list. Writing it onto an address that
+          // list does not name would hand the whole system to a second person from the accounts page.
+          if (String(body.role || "").toUpperCase() === "SUPER_ADMIN") {
+            const escalationOwners = await readOwnerAccounts(env);
+            const escalationTerm = emailLower || usernameLower;
+            if (!escalationOwners.has(escalationTerm) && !escalationOwners.has(escalationTerm.split("@")[0])) {
+              return new Response(JSON.stringify({
+                error: "OWNER_ROLE_NOT_ASSIGNABLE",
+                message: "SUPER_ADMIN is the owner account alone. Give this operator ADMIN instead."
+              }), { status: 403, headers: { "Content-Type": "application/json", ...corsHeaders } });
+            }
+          }
 
           // Load current provisioned users from R2
           const r2Users = await loadR2ProvisionedUsers();

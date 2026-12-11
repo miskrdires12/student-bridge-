@@ -187,7 +187,7 @@ export const SuperAdminSettingsPage: React.FC = () => {
   };
 
   const handleExportBackup = async () => {
-    if (!(await ensureDownloadGrant())) return;
+    if ((await ensureDownloadGrant()) === null) return;
     const jsonStr = exportSettingsJson();
     const blob = new Blob([jsonStr], { type: 'application/json' });
     const url = URL.createObjectURL(blob);

@@ -162,11 +162,28 @@ function storeGrant(grant: string, expiresIn: number) {
 }
 
 /**
- * The edge only answers a file transfer with a valid grant, so this returns the query parameter that
- * carries it. Callers append the result to the download URL; a null means the human closed the dialog
- * and the caller must not proceed.
+ * A download is free while the system is open; the passphrase is what the owner charges for carrying data
+ * out during a freeze. So this asks the edge which of the two it is before it interrupts anyone. An
+ * unreadable answer is treated as frozen — the edge refuses the file either way, and a dialog is cheaper
+ * than a station that believes it can always export.
+ *
+ * Returns the query parameter to append ('' when nothing is owed) or null when the human closed the dialog,
+ * which means the caller must not proceed.
  */
+async function systemIsFrozen(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/system/status', { cache: 'no-store' });
+    const data = await res.json().catch(() => null);
+    if (!data || typeof data.locked !== 'boolean') return true;
+    return data.locked === true;
+  } catch (err) {
+    return true;
+  }
+}
+
 export async function ensureDownloadGrant(): Promise<string | null> {
+  if (!(await systemIsFrozen())) return '';
+
   const cached = readStoredGrant();
   if (cached) return `grant=${encodeURIComponent(cached)}`;
 
