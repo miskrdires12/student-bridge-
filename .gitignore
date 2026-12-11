@@ -65,3 +65,6 @@ relay/.wrangler/
 wrangler.toml
 .cfgbak/
 /backups/supabase_184_students_backup.json
+
+# Superseded build copies kept on disk only - never uploaded, never pushed
+/_archive/
