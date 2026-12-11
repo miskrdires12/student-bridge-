@@ -1883,9 +1883,10 @@ const OWNER_CONTROL_KEYS = {
   owners: "owner_accounts",
   wipe: "delete_all"
 };
-// The fallback list, used only until the row store is written: the owner address the console was
-// built around, plus the account that address is actually signed in as on the owner's workstation.
-const DEFAULT_OWNER_ACCOUNTS = ["miskrdires1@gmail.com", "miskrdires11@gmail.com"];
+// The fallback list, used only until the row store is written. One address, because the owner said so:
+// the second account that used to sit here is a desk like any other, and the label stored on its row is
+// not what makes an owner — membership of this list is.
+const DEFAULT_OWNER_ACCOUNTS = ["miskrdires1@gmail.com"];
 const FREEZE_CHALLENGE_TTL_MS = 60000;
 
 // Whether the owner has wiped the system. Every read path that could still answer from a copy made
@@ -4656,7 +4657,7 @@ export default {
     // Superseded build artifacts: the old single-file app, its generator scripts and its .bak snapshots.
     // As static files they carry a retired master password and a whole roster copy to anyone who guesses
     // the URL, and no page of the live app ever requests them.
-    const staleAsset = /^\/(cf-pages-deploy|generator)(\/|$)/.test(url.pathname)
+    const staleAsset = /^\/(cf-pages-deploy|generator|\.wrangler)(\/|$)/.test(url.pathname)
       || /\.bak(_|$)/.test(url.pathname)
       || /^\/(build_complete_app|generate_app|find_funcs|compile_index|inspect[\w-]*|verify_[\w-]*)\.js$/.test(url.pathname);
     if (staleAsset) return new Response(null, { status: 404 });
@@ -9204,9 +9205,12 @@ export default {
         // passphrase, checked against a PBKDF2 digest held in the row store, with a thirty minute pause
         // after six wrong tries. Every other station keeps the shared password, because its whole purpose
         // is that the operator at the gate can be identified by what they sent.
+        // What makes an owner is membership of the owner list, and nothing else. A SUPER_ADMIN label left
+        // on an account row used to be enough on its own, which meant god-mode could be granted by writing
+        // a word into a record — it now only ever resolves down to a desk.
         const ownerAccounts = await readOwnerAccounts(env);
         const ownerHandle = term.split("@")[0];
-        const isOwnerAccount = user.role === "SUPER_ADMIN" || ownerAccounts.has(term) || ownerAccounts.has(ownerHandle);
+        const isOwnerAccount = ownerAccounts.has(term) || ownerAccounts.has(ownerHandle);
         const registeredPassphrase = await readOwnerControl(env, OWNER_CONTROL_KEYS.secret);
 
         if (isOwnerAccount && registeredPassphrase && registeredPassphrase.digest) {
