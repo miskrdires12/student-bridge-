@@ -59,7 +59,7 @@ export const SuperAdminUsersPage: React.FC = () => {
   const [newRole, setNewRole] = useState<UserRole>('SENDER');
   const [newBranch, setNewBranch] = useState('Addis Ababa');
   const [newSchool, setNewSchool] = useState('YMS');
-  const [newPassword, setNewPassword] = useState('12345678');
+  const [newPassword, setNewPassword] = useState('');
 
   const notify = (message: string) => {
     setToastMessage(message);
@@ -165,6 +165,10 @@ export const SuperAdminUsersPage: React.FC = () => {
   const handleCreateUser = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newEmail.trim()) return;
+    if (newPassword.trim().length < 12) {
+      notify('Set a unique password with at least 12 characters.');
+      return;
+    }
 
     const cleanEmail = newEmail.trim().toLowerCase();
     const cleanUsername = (newUsername.trim() || cleanEmail.split('@')[0]).toLowerCase();
@@ -179,7 +183,7 @@ export const SuperAdminUsersPage: React.FC = () => {
       username: cleanUsername,
       email: cleanEmail.includes('@') ? cleanEmail : `${cleanEmail}@gmail.com`,
       role: newRole,
-      password: newPassword.trim() || '12345678',
+      password: newPassword.trim(),
       branch: newBranch,
       school: newSchool,
       boundDeviceId: null,
@@ -194,7 +198,7 @@ export const SuperAdminUsersPage: React.FC = () => {
     setModalOpen(false);
     setNewUsername('');
     setNewEmail('');
-    setNewPassword('12345678');
+    setNewPassword('');
     notify(`Account provisioned for ${cleanUsername} (${newRole.replace('_', ' ')}).`);
   };
 
@@ -299,7 +303,7 @@ export const SuperAdminUsersPage: React.FC = () => {
         <div className="flex items-center gap-2 text-[11px] font-semibold text-[#2F5E04]">
           <KeyRound className="h-3.5 w-3.5 shrink-0 text-[#4D8A07]" />
           <span>
-            Universal master password <code className="rounded bg-white px-1.5 py-0.5 font-mono font-black text-[#0B1118]">12345678</code> — every provisioned account signs in with it.
+            Every operator must use an individual password with at least 12 characters.
           </span>
         </div>
         <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-[#4D8A07]">Policy enforced</span>

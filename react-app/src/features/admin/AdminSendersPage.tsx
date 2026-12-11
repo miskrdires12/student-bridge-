@@ -63,7 +63,7 @@ export const AdminSendersPage: React.FC = () => {
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
-  const [invitePassword, setInvitePassword] = useState('12345678');
+  const [invitePassword, setInvitePassword] = useState('');
   const [inviteRole, setInviteRole] = useState<AdminRole>('SENDER');
   const [inviteCampus, setInviteCampus] = useState('YMS');
   const [deleteTarget, setDeleteTarget] = useState<UserType | null>(null);
@@ -164,6 +164,10 @@ export const AdminSendersPage: React.FC = () => {
       setErrorMessage('Enter a username and an institutional email.');
       return;
     }
+    if (invitePassword.trim().length < 12) {
+      setErrorMessage('Set an individual password with at least 12 characters.');
+      return;
+    }
     const cleanUsername = inviteName.trim().toLowerCase().replace(/\s+/g, '');
     const cleanEmail = inviteEmail.trim().toLowerCase();
     if (users.some(u => normalizeKey(u.username) === cleanUsername || normalizeKey(u.email) === cleanEmail)) {
@@ -175,7 +179,7 @@ export const AdminSendersPage: React.FC = () => {
       id: `usr-${cleanUsername}-${Date.now().toString(36)}`,
       username: cleanUsername,
       email: cleanEmail,
-      password: invitePassword.trim() || '12345678',
+      password: invitePassword.trim(),
       role: inviteRole,
       boundDeviceId: null,
       school: inviteCampus,
@@ -188,7 +192,7 @@ export const AdminSendersPage: React.FC = () => {
     setInviteModalOpen(false);
     setInviteName('');
     setInviteEmail('');
-    setInvitePassword('12345678');
+    setInvitePassword('');
     setInviteRole('SENDER');
     setInviteCampus('YMS');
     loadData();

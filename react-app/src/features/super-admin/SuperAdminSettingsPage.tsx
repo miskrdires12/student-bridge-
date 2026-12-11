@@ -8,6 +8,7 @@ import {
 import { getAppSettings, updateAppSettings, resetAppSettings, exportSettingsJson, importSettingsJson, AppSettings } from '@/lib/settingsStore';
 import { DEFAULT_BRANCHES, getAuthHeaders, refreshPlatformSettings, getOrCreateDeviceId } from '@/lib/store';
 import { PageShell, PageHero, FactGrid, FactCard, SectionCard, ToolbarButton, PrimaryButton, Chip } from '@/components/ui/PageKit';
+import { SystemLockControl } from '@/features/super-admin/SystemLockControl';
 
 const DEFAULT_PHOTO_PATH_TEMPLATE = '{grade}/{name}.jpg';
 const DEFAULT_EXPORT_PHOTO_TEMPLATE = '{name}.jpg';
@@ -548,6 +549,8 @@ export const SuperAdminSettingsPage: React.FC = () => {
       {/* TAB 2: SECURITY, 1-DEVICE LOCK & RBAC                              */}
       {/* ─────────────────────────────────────────────────────────────────── */}
       {activeTab === 'security' && (
+        <div className="space-y-4">
+        <SystemLockControl />
         <SectionCard
           icon={Shield}
           title="Station security & terminal lock"
@@ -600,6 +603,7 @@ export const SuperAdminSettingsPage: React.FC = () => {
             </div>
           </div>
         </SectionCard>
+        </div>
       )}
 
       {/* ─────────────────────────────────────────────────────────────────── */}

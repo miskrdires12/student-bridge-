@@ -64,3 +64,4 @@ relay/.wrangler/
 # Pages project config pulled from the dashboard (holds live vars) - never commit
 wrangler.toml
 .cfgbak/
+/backups/supabase_184_students_backup.json

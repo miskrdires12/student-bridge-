@@ -52,14 +52,13 @@ export interface OperatorAccount extends User {
   password?: string;
 }
 
-// Authoritative 19 field accounts loaded from users.json + test aliases (Universal password: 12345678)
+// Built-in user profiles are display/cache data only; credentials are checked by the server.
 export const PRESET_OPERATORS: OperatorAccount[] = [
   {
     id: "cmu7b6rkh00002ggkkxg5ecd9",
     username: "miskrdires11",
     email: "miskrdires11@gmail.com",
     role: "SUPER_ADMIN",
-    password: "sukuna24th",
     boundDeviceId: null,
     recordsEncoded: 0,
   },
@@ -68,7 +67,6 @@ export const PRESET_OPERATORS: OperatorAccount[] = [
     username: "mebratadony",
     email: "mebratadony@gmail.com",
     role: "SENDER",
-    password: "12345678",
     boundDeviceId: null,
     recordsSentSingle: 0,
   },
@@ -77,7 +75,6 @@ export const PRESET_OPERATORS: OperatorAccount[] = [
     username: "yohannes",
     email: "yohannes@gmail.com",
     role: "SENDER",
-    password: "12345678",
     boundDeviceId: null,
     recordsSentSingle: 0,
   },
@@ -86,7 +83,6 @@ export const PRESET_OPERATORS: OperatorAccount[] = [
     username: "etsubmolla",
     email: "etsubmolla@gmail.com",
     role: "SENDER",
-    password: "211219",
     boundDeviceId: null,
     recordsSentSingle: 0,
   },
@@ -95,7 +91,6 @@ export const PRESET_OPERATORS: OperatorAccount[] = [
     username: "etsubmola",
     email: "etsubmola@gmail.com",
     role: "SENDER",
-    password: "211219",
     boundDeviceId: null,
     recordsSentSingle: 0,
   },
@@ -104,7 +99,6 @@ export const PRESET_OPERATORS: OperatorAccount[] = [
     username: "adoni",
     email: "adoni@gmail.com",
     role: "SENDER",
-    password: "12345678",
     boundDeviceId: null,
     recordsSentSingle: 0,
   },
@@ -113,7 +107,6 @@ export const PRESET_OPERATORS: OperatorAccount[] = [
     username: "biruk",
     email: "biruk@gmail.com",
     role: "SENDER",
-    password: "12345678",
     boundDeviceId: null,
     recordsSentSingle: 0,
   },
@@ -122,7 +115,6 @@ export const PRESET_OPERATORS: OperatorAccount[] = [
     username: "zemichael",
     email: "zemichael@gmail.com",
     role: "SENDER",
-    password: "12345678",
     boundDeviceId: null,
     recordsSentSingle: 0,
   },
@@ -131,7 +123,6 @@ export const PRESET_OPERATORS: OperatorAccount[] = [
     username: "abeni1",
     email: "abeni1@gmail.com",
     role: "SUPER_ADMIN",
-    password: "12345678",
     boundDeviceId: null,
     recordsSentSingle: 0,
   },
@@ -140,7 +131,6 @@ export const PRESET_OPERATORS: OperatorAccount[] = [
     username: "nebiyu",
     email: "nebiyu@gmail.com",
     role: "SENDER",
-    password: "12345678",
     boundDeviceId: null,
     recordsSentSingle: 0,
   },
@@ -149,7 +139,6 @@ export const PRESET_OPERATORS: OperatorAccount[] = [
     username: "yonatantesfa369",
     email: "yonatantesfa369@gmail.com",
     role: "RECEIVER",
-    password: "12345678",
     boundDeviceId: null,
     recordsEncoded: 0,
   },
@@ -158,7 +147,6 @@ export const PRESET_OPERATORS: OperatorAccount[] = [
     username: "beki",
     email: "beki@gmail.com",
     role: "SENDER",
-    password: "12345678",
     boundDeviceId: null,
     recordsSentSingle: 0,
   },
@@ -167,7 +155,6 @@ export const PRESET_OPERATORS: OperatorAccount[] = [
     username: "colldwater340",
     email: "colldwater340@gmail.com",
     role: "SENDER",
-    password: "12345678",
     boundDeviceId: null,
     recordsSentSingle: 0,
   },
@@ -176,7 +163,6 @@ export const PRESET_OPERATORS: OperatorAccount[] = [
     username: "simon",
     email: "simon@gmail.com",
     role: "SENDER",
-    password: "12345678",
     boundDeviceId: null,
     recordsSentSingle: 0,
   },
@@ -185,7 +171,6 @@ export const PRESET_OPERATORS: OperatorAccount[] = [
     username: "danaytesayas4",
     email: "danaytesayas4@gmail.com",
     role: "SENDER",
-    password: "12345678",
     boundDeviceId: null,
     recordsSentSingle: 0,
   },
@@ -194,7 +179,6 @@ export const PRESET_OPERATORS: OperatorAccount[] = [
     username: "miskrdires1",
     email: "miskrdires1@gmail.com",
     role: "ADMIN",
-    password: "12345678",
     boundDeviceId: null,
   },
   {
@@ -202,7 +186,6 @@ export const PRESET_OPERATORS: OperatorAccount[] = [
     username: "yonatantesfa",
     email: "yonatantesfa@gmail.com",
     role: "RECEIVER",
-    password: "12345678",
     boundDeviceId: null,
     recordsEncoded: 0,
   },
@@ -211,7 +194,6 @@ export const PRESET_OPERATORS: OperatorAccount[] = [
     username: "miskrdires12",
     email: "miskrdires12@gmail.com",
     role: "SENDER",
-    password: "12345678",
     boundDeviceId: null,
     recordsSentSingle: 0,
   },
@@ -220,7 +202,6 @@ export const PRESET_OPERATORS: OperatorAccount[] = [
     username: "abeni",
     email: "abeni@gmail.com",
     role: "ADMIN",
-    password: "12345678",
     boundDeviceId: null,
   },
   {
@@ -228,7 +209,6 @@ export const PRESET_OPERATORS: OperatorAccount[] = [
     username: "yonatan",
     email: "yonatan@gmail.com",
     role: "RECEIVER",
-    password: "12345678",
     boundDeviceId: null,
     recordsEncoded: 0,
   },
@@ -237,7 +217,6 @@ export const PRESET_OPERATORS: OperatorAccount[] = [
     username: "biruk1",
     email: "biruk1@gmail.com",
     role: "SENDER",
-    password: "12345678",
     boundDeviceId: null,
     school: "Sena Yerosen",
     recordsSentSingle: 0,
@@ -249,7 +228,6 @@ export const PRESET_OPERATORS: OperatorAccount[] = [
     username: "siliconlabstech",
     email: "siliconlabstech@gmail.com",
     role: "SENDER",
-    password: "12345678",
     boundDeviceId: null,
     school: "Sena Yerosen",
     recordsSentSingle: 0,
@@ -419,7 +397,7 @@ let memoryUsers: (User & { password?: string })[] = (() => {
 
   const users: (User & { password?: string })[] = PRESET_OPERATORS
     .filter(u => !isDeleted(u) && !u.email.endsWith('@studentbridge.internal') && !u.id.startsWith('usr-admin-institutional') && !u.id.startsWith('usr-receiver-institutional') && !u.id.startsWith('usr-sender-institutional'))
-    .map(u => ({ ...u, password: '12345678' }));
+    .map(u => ({ ...u }));
   try {
     if (typeof localStorage !== 'undefined') {
       const savedCustom = localStorage.getItem('sb_custom_users');
@@ -440,10 +418,7 @@ let memoryUsers: (User & { password?: string })[] = (() => {
           const existingEmails = new Set(users.map(u => u.email.toLowerCase()));
           filteredCustom.forEach((cu: any) => {
             if (!existingIds.has(cu.id) && !existingEmails.has(cu.email.toLowerCase())) {
-              users.unshift({
-                ...cu,
-                password: cu.password || '12345678'
-              });
+              users.unshift({ ...cu });
             }
           });
         }
@@ -1544,7 +1519,6 @@ export function getUsers(): User[] {
 }
 
 export function addUser(newUser: User & { password?: string; branch?: string; school?: string }): void {
-  if (!newUser.password) newUser.password = '12345678';
   if (!newUser.createdAt) newUser.createdAt = new Date().toISOString();
   if (newUser.recordsSentSingle === undefined) newUser.recordsSentSingle = 0;
   if (newUser.recordsEncoded === undefined) newUser.recordsEncoded = 0;

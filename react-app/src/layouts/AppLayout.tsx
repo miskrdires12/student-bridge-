@@ -3,7 +3,8 @@ import { Outlet, useLocation, useNavigate, Navigate } from 'react-router-dom';
 import { Header } from '@/components/Header';
 import { Sidebar } from '@/components/Sidebar';
 import { UserRole } from '@/types';
-import { getCurrentUser, setCurrentUser, getOrCreateDeviceId } from '@/lib/store';
+import { getCurrentUser, setCurrentUser, getOrCreateDeviceId, getAuthHeaders } from '@/lib/store';
+import { LockKeyhole, LoaderCircle, LogOut, ShieldAlert } from 'lucide-react';
 
 export const AppLayout: React.FC = () => {
   const location = useLocation();
@@ -15,6 +16,36 @@ export const AppLayout: React.FC = () => {
   );
   const user = getCurrentUser();
   const deviceId = getOrCreateDeviceId();
+  const [systemAccess, setSystemAccess] = useState<'checking' | 'open' | 'locked' | 'unavailable'>('checking');
+
+  useEffect(() => {
+    let active = true;
+    const checkSystemAccess = async () => {
+      try {
+        const response = await fetch('/api/system/status', {
+          headers: getAuthHeaders(),
+          cache: 'no-store',
+        });
+        const status = await response.json().catch(() => ({}));
+        if (!active) return;
+        if (!response.ok || status.available !== true) {
+          setSystemAccess('unavailable');
+        } else if (status.locked && !status.ownerAccess) {
+          setSystemAccess('locked');
+        } else {
+          setSystemAccess('open');
+        }
+      } catch {
+        if (active) setSystemAccess('unavailable');
+      }
+    };
+    void checkSystemAccess();
+    const timer = window.setInterval(checkSystemAccess, 5000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [user?.email]);
 
   useEffect(() => {
     const onResize = () => {
@@ -103,6 +134,35 @@ export const AppLayout: React.FC = () => {
           </div>
         </main>
       </div>
+
+      {systemAccess !== 'open' && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#0B1118]/90 p-5 backdrop-blur-sm" role="alertdialog" aria-modal="true" aria-labelledby="system-access-title">
+          <div className="w-full max-w-md rounded-3xl border border-white/10 bg-white p-7 text-center shadow-2xl">
+            <div className={`mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl ${systemAccess === 'locked' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'}`}>
+              {systemAccess === 'checking' ? <LoaderCircle className="h-7 w-7 animate-spin" /> : systemAccess === 'locked' ? <LockKeyhole className="h-7 w-7" /> : <ShieldAlert className="h-7 w-7" />}
+            </div>
+            <h1 id="system-access-title" className="text-xl font-black text-[#0B1118]">
+              {systemAccess === 'checking' ? 'Checking system access' : systemAccess === 'locked' ? 'System locked' : 'System access unavailable'}
+            </h1>
+            <p className="mt-2 text-sm font-medium leading-6 text-[#5C6B51]">
+              {systemAccess === 'checking'
+                ? 'The server is verifying the global lock before opening the workspace.'
+                : systemAccess === 'locked'
+                  ? 'The system owner has locked access. Contact the owner to unlock it.'
+                  : 'The server could not confirm the lock state. Reconnect and try again.'}
+            </p>
+            {systemAccess !== 'checking' && (
+              <button
+                type="button"
+                onClick={() => { setCurrentUser(null); navigate('/login', { replace: true }); }}
+                className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#0B1118] px-4 py-2.5 text-xs font-black text-white hover:bg-black"
+              >
+                <LogOut className="h-4 w-4" /> Sign out
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

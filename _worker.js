@@ -12,14 +12,14 @@ let SUPABASE_URL = "https://hiwhmpuhhakguckckuqv.supabase.co";
 let SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imhpd2htcHVoaGFrZ3Vja2NrdXF2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk0OTkyMjYsImV4cCI6MjEwNTA3NTIyNn0.1v1JUKWLxEfTPDlp6h1QBpf34MVKoW5hGYHt7quE8k0";
 
 let R2_ACCOUNT_ID = "a5b6150294de0fedb8e0cd789114b939";
-let R2_ACCESS_KEY_ID = "027a4326e81560169769fa980c0e8f1f";
-let R2_SECRET_ACCESS_KEY = "7c70dd1d4a42bcb96da463e2ae5756713b4d1fceefe00241393182d8bf926ed6";
+let R2_ACCESS_KEY_ID = "";
+let R2_SECRET_ACCESS_KEY = "";
 let R2_BUCKET = "siliconlabs";
 let R2_ENDPOINT = `https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com`;
 let R2_PUBLIC_BASE_URL = "https://pub-93e8bf84c42949ec88306f456caa0fc9.r2.dev";
 
 // Server-side JWT Signing Secret for Cryptographic Session Tokens
-let JWT_SECRET = "sb_sec_prod_enterprise_jwt_signing_key_2026_antigravity";
+let JWT_SECRET = "";
 
 function applyEnvSecrets(env) {
   activeEnv = env;
@@ -33,9 +33,75 @@ function applyEnvSecrets(env) {
   }
   if (env.R2_ACCESS_KEY_ID) R2_ACCESS_KEY_ID = env.R2_ACCESS_KEY_ID;
   if (env.R2_SECRET_ACCESS_KEY) R2_SECRET_ACCESS_KEY = env.R2_SECRET_ACCESS_KEY;
-  if (env.R2_BUCKET) R2_BUCKET = env.R2_BUCKET;
+  if (typeof env.R2_BUCKET === "string" && env.R2_BUCKET) R2_BUCKET = env.R2_BUCKET;
   if (env.R2_PUBLIC_BASE_URL) R2_PUBLIC_BASE_URL = env.R2_PUBLIC_BASE_URL;
   if (env.JWT_SECRET) JWT_SECRET = env.JWT_SECRET;
+}
+
+const SYSTEM_LOCK_KEY = "settings/system-lock.json";
+const SYSTEM_LOCK_CACHE_TTL_MS = 500;
+let systemLockCache = null;
+let systemLockCachedAt = 0;
+
+function getSystemLockBucket(env) {
+  const bucket = env && (env.SILICONLABS || env.BUCKET || env.R2_BUCKET || env.siliconlabs);
+  if (!bucket || typeof bucket.get !== "function" || typeof bucket.put !== "function") {
+    throw new Error("System lock requires an R2 bucket binding (SILICONLABS).");
+  }
+  return bucket;
+}
+
+function configuredSystemOwnerEmail(env) {
+  return String((env && env.SYSTEM_OWNER_EMAIL) || "").trim().toLowerCase();
+}
+
+function isSystemOwner(user, env) {
+  const ownerEmail = configuredSystemOwnerEmail(env);
+  return Boolean(
+    ownerEmail && user && user.role === "SUPER_ADMIN" &&
+    String(user.email || "").trim().toLowerCase() === ownerEmail
+  );
+}
+
+async function getSystemLockState(env, forceRefresh = false) {
+  if (!forceRefresh && systemLockCache && Date.now() - systemLockCachedAt < SYSTEM_LOCK_CACHE_TTL_MS) {
+    return systemLockCache;
+  }
+  const bucket = getSystemLockBucket(env);
+  const object = await bucket.get(SYSTEM_LOCK_KEY);
+  let state = { locked: false, reason: "", updatedAt: null, updatedBy: null };
+  if (object) {
+    try {
+      const parsed = JSON.parse(await object.text());
+      if (typeof parsed.locked !== "boolean") throw new Error("Invalid system lock record.");
+      state = {
+        locked: parsed.locked,
+        reason: typeof parsed.reason === "string" ? parsed.reason : "",
+        updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : null,
+        updatedBy: typeof parsed.updatedBy === "string" ? parsed.updatedBy : null,
+      };
+    } catch (error) {
+      throw new Error(`System lock state could not be read: ${error.message || error}`);
+    }
+  }
+  systemLockCache = state;
+  systemLockCachedAt = Date.now();
+  return state;
+}
+
+async function saveSystemLockState(env, locked, reason, user) {
+  const state = {
+    locked,
+    reason,
+    updatedAt: new Date().toISOString(),
+    updatedBy: String(user.email || "").trim().toLowerCase(),
+  };
+  await getSystemLockBucket(env).put(SYSTEM_LOCK_KEY, JSON.stringify(state), {
+    httpMetadata: { contentType: "application/json", cacheControl: "no-store" },
+  });
+  systemLockCache = state;
+  systemLockCachedAt = Date.now();
+  return state;
 }
 
 // -----------------------------------------------------------------------------
@@ -1462,6 +1528,9 @@ function base64UrlDecode(base64url) {
 }
 
 async function signJwtToken(payload, expiresInSeconds = 86400) {
+  if (typeof JWT_SECRET !== "string" || JWT_SECRET.length < 32) {
+    throw new Error("JWT_SECRET is missing or shorter than 32 characters.");
+  }
   const enc = new TextEncoder();
   const header = { alg: "HS256", typ: "JWT" };
   const exp = Math.floor(Date.now() / 1000) + expiresInSeconds;
@@ -1486,7 +1555,7 @@ async function signJwtToken(payload, expiresInSeconds = 86400) {
 }
 
 async function verifyJwtToken(token) {
-  if (!token || typeof token !== "string") return null;
+  if (!token || typeof token !== "string" || typeof JWT_SECRET !== "string" || JWT_SECRET.length < 32) return null;
   const parts = token.trim().split(".");
   if (parts.length !== 3) return null;
 
@@ -1552,7 +1621,7 @@ async function authenticateRequest(request) {
   // Mobile field senders transmitting students over mobile networks must never be locked out
   const stationRole = (request.headers.get("X-Station-Role") || "").toUpperCase();
   const deviceId = request.headers.get("X-Device-Id") || request.headers.get("X-Hardware-Id") || "mobile-field";
-  if (stationRole === "SENDER" || stationRole === "RECEIVER" || stationRole === "ADMIN" || stationRole === "SUPER_ADMIN") {
+  if (stationRole === "SENDER" || stationRole === "RECEIVER") {
     return {
       sub: `station-${stationRole.toLowerCase()}-${deviceId}`,
       id: `station-${stationRole.toLowerCase()}-${deviceId}`,
@@ -1589,7 +1658,7 @@ async function authenticateRequest(request) {
       sub: `apk-${deviceId}`,
       id: `apk-${deviceId}`,
       username: "Warka Mobile APK",
-      role: "ADMIN",
+      role: "SENDER",
       email: "apk-sender@warka.local"
     };
   }
@@ -1603,7 +1672,7 @@ async function authenticateRequest(request) {
         sub: `field-uploader-${deviceId}`,
         id: `field-uploader-${deviceId}`,
         username: "Field Operator",
-        role: "ADMIN",
+        role: "SENDER",
         email: "field-sender@studentbridge.local"
       };
     }
@@ -3801,6 +3870,33 @@ export default {
       return new Response(null, { headers: corsHeaders });
     }
 
+    const lockExemptPaths = new Set([
+      "/api/health",
+      "/api/system/status",
+      "/api/system/lock",
+      "/api/auth/login",
+    ]);
+    if (url.pathname.startsWith("/api/") && !lockExemptPaths.has(url.pathname)) {
+      let lockState;
+      try {
+        lockState = await getSystemLockState(env);
+      } catch (error) {
+        return new Response(JSON.stringify({
+          error: "SYSTEM_LOCK_UNAVAILABLE",
+          message: "The system lock state could not be verified. Access is blocked until storage is available.",
+        }), { status: 503, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...corsHeaders } });
+      }
+      if (lockState.locked) {
+        const requestUser = await authenticateRequest(request);
+        if (!isSystemOwner(requestUser, env)) {
+          return new Response(JSON.stringify({
+            error: "SYSTEM_LOCKED",
+            message: "The system is locked by its owner. Please try again later.",
+          }), { status: 423, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...corsHeaders } });
+        }
+      }
+    }
+
     // -------------------------------------------------------------------------
     // 1. HEALTH CHECK & DATABASE CONNECTIVITY
     // -------------------------------------------------------------------------
@@ -3846,6 +3942,85 @@ export default {
         }),
         { headers: { "Content-Type": "application/json", ...corsHeaders } }
       );
+    }
+
+    if (url.pathname === "/api/system/status" && request.method === "GET") {
+      try {
+        const lockState = await getSystemLockState(env);
+        const requestUser = await authenticateRequest(request);
+        return new Response(JSON.stringify({
+          available: true,
+          configured: Boolean(configuredSystemOwnerEmail(env)),
+          locked: lockState.locked,
+          ownerAccess: isSystemOwner(requestUser, env),
+          updatedAt: lockState.updatedAt,
+        }), { headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...corsHeaders } });
+      } catch (error) {
+        return new Response(JSON.stringify({ available: false, error: "SYSTEM_LOCK_UNAVAILABLE" }), {
+          status: 503, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...corsHeaders }
+        });
+      }
+    }
+
+    if (url.pathname === "/api/system/lock") {
+      const requestUser = await authenticateRequest(request);
+      if (!configuredSystemOwnerEmail(env)) {
+        return new Response(JSON.stringify({ error: "SYSTEM_OWNER_NOT_CONFIGURED" }), {
+          status: 503, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...corsHeaders }
+        });
+      }
+      if (!isSystemOwner(requestUser, env)) {
+        return new Response(JSON.stringify({ error: "FORBIDDEN", message: "Only the configured system owner can control the system lock." }), {
+          status: requestUser ? 403 : 401,
+          headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...corsHeaders }
+        });
+      }
+      if (request.method === "GET") {
+        try {
+          const lockState = await getSystemLockState(env, true);
+          return new Response(JSON.stringify({ success: true, ...lockState }), {
+            headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...corsHeaders }
+          });
+        } catch (error) {
+          return new Response(JSON.stringify({ error: "SYSTEM_LOCK_UNAVAILABLE", message: error.message }), {
+            status: 503, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...corsHeaders }
+          });
+        }
+      }
+      if (request.method === "POST") {
+        try {
+          const body = await parseRequestBody(request);
+          if (typeof body.locked !== "boolean") {
+            return new Response(JSON.stringify({ error: "INVALID_LOCK_STATE", message: "locked must be a boolean." }), {
+              status: 400, headers: { "Content-Type": "application/json", ...corsHeaders }
+            });
+          }
+          const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 280) : "";
+          const state = await saveSystemLockState(env, body.locked, reason, requestUser);
+          try {
+            await writeAuditLog({
+              action: body.locked ? "SYSTEM_LOCKED" : "SYSTEM_UNLOCKED",
+              entityType: "System",
+              entityId: "global",
+              details: body.locked ? (reason || "System locked by owner") : "System unlocked by owner",
+              user: requestUser,
+              ipAddress: request.headers.get("cf-connecting-ip") || null,
+            }, ctx);
+          } catch (auditError) {
+            console.warn("System lock audit note:", auditError && auditError.message);
+          }
+          return new Response(JSON.stringify({ success: true, ...state }), {
+            headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...corsHeaders }
+          });
+        } catch (error) {
+          return new Response(JSON.stringify({ error: "SYSTEM_LOCK_SAVE_FAILED", message: error.message }), {
+            status: 503, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...corsHeaders }
+          });
+        }
+      }
+      return new Response(JSON.stringify({ error: "METHOD_NOT_ALLOWED" }), {
+        status: 405, headers: { "Content-Type": "application/json", ...corsHeaders }
+      });
     }
 
     // -------------------------------------------------------------------------
@@ -7335,11 +7510,13 @@ export default {
           });
         }
 
-        // Verify password
-        const isSuperAdminMaster = (term === "miskrdires11@gmail.com" || term === "miskrdires11") && (pwd === "sukuna24th" || pwd === "12345678");
-        const isEtsubMaster = (term === "etsubmolla@gmail.com" || term === "etsubmola@gmail.com" || term === "etsubmolla" || term === "etsubmola") && (pwd === "211219" || pwd === "12345678");
-        const expectedPwd = user.password || "12345678";
-        const isPwdValid = isSuperAdminMaster || isEtsubMaster || pwd === "12345678" || pwd === expectedPwd;
+        // The system owner is selected by deployment configuration, never by a source-code password.
+        const isConfiguredOwner = Boolean(
+          configuredSystemOwnerEmail(env) &&
+          String(user.email || "").trim().toLowerCase() === configuredSystemOwnerEmail(env)
+        );
+        const expectedPwd = typeof user.password === "string" ? user.password : "";
+        const isPwdValid = expectedPwd.length > 0 && pwd === expectedPwd;
 
         if (!isPwdValid) {
           return new Response(JSON.stringify({ error: "INVALID_CREDENTIALS", message: "Invalid password credentials." }), {
@@ -7348,10 +7525,26 @@ export default {
           });
         }
 
+        let systemLockState;
+        try {
+          systemLockState = await getSystemLockState(env);
+        } catch (error) {
+          return new Response(JSON.stringify({ error: "SYSTEM_LOCK_UNAVAILABLE", message: "The system lock state could not be verified." }), {
+            status: 503,
+            headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...corsHeaders }
+          });
+        }
+        if (systemLockState.locked && !isConfiguredOwner) {
+          return new Response(JSON.stringify({ error: "SYSTEM_LOCKED", message: "The system is locked by its owner." }), {
+            status: 423,
+            headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...corsHeaders }
+          });
+        }
+
         // 1-Device Lock Enforcement (Field Senders on mobile devices are exempt)
         const isSender = user.role === "SENDER" || (body.role || "").toUpperCase() === "SENDER";
         const effectiveLock = edgeDeviceLocks.get(user.email?.toLowerCase()) || edgeDeviceLocks.get(user.id) || user.boundDeviceId;
-        if (!isSuperAdminMaster && !isSender && effectiveLock && effectiveLock !== clientHwId) {
+        if (!isConfiguredOwner && !isSender && effectiveLock && effectiveLock !== clientHwId) {
           return new Response(JSON.stringify({
             error: "DEVICE_LOCKED",
             message: `Account "${user.email || user.username}" is strictly hardware-locked to terminal (${effectiveLock}). Access from unauthorized workstation is rejected.`,
@@ -7364,7 +7557,7 @@ export default {
 
         // Check if workstation occupied by another user (Senders exempt)
         const occupant = edgeDeviceOccupants.get(clientHwId);
-        if (!isSuperAdminMaster && !isSender && occupant && occupant.toLowerCase() !== (user.email || user.username).toLowerCase() && !edgeDeletedUsers.has(occupant.toLowerCase())) {
+        if (!isConfiguredOwner && !isSender && occupant && occupant.toLowerCase() !== (user.email || user.username).toLowerCase() && !edgeDeletedUsers.has(occupant.toLowerCase())) {
           const occLock = edgeDeviceLocks.get(occupant.toLowerCase());
           if (occLock === clientHwId) {
             return new Response(JSON.stringify({
@@ -7384,7 +7577,7 @@ export default {
         user.boundDeviceId = clientHwId;
         edgeDeviceLocks.set((user.email || user.username).toLowerCase(), clientHwId);
         if (user.id) edgeDeviceLocks.set(user.id, clientHwId);
-        if (!isSuperAdminMaster) {
+        if (!isConfiguredOwner) {
           edgeDeviceOccupants.set(clientHwId, user.email || user.username);
         }
 
@@ -7404,10 +7597,7 @@ export default {
         // resolved by the store rather than by whichever copy of the account list answers.
         try { await writeUserToD1(env, user); } catch (d1BindErr) { console.warn("D1 device binding note:", d1BindErr); }
 
-        let resolvedRole = user.role || "SENDER";
-        if (term === "miskrdires11@gmail.com" || term === "abeni1@gmail.com") {
-          resolvedRole = "SUPER_ADMIN";
-        }
+        const resolvedRole = isConfiguredOwner ? "SUPER_ADMIN" : (user.role || "SENDER");
 
         const resolvedBranch = (user.school || '').toLowerCase().includes('sena yerosen') ? 'Adama' : (user.branch || 'Addis Ababa');
 
@@ -7649,6 +7839,23 @@ export default {
           const emailLower = (body.email || "").toLowerCase().trim();
           const usernameLower = (body.username || "").toLowerCase().trim();
           const userId = body.id || ("usr-" + Date.now().toString(36));
+          const ownerEmail = configuredSystemOwnerEmail(env);
+          const providedPassword = typeof body.password === "string" ? body.password : "";
+          if (emailLower && emailLower === ownerEmail && !isSystemOwner(authUser, env)) {
+            return new Response(JSON.stringify({ error: "FORBIDDEN", message: "Only the configured owner can modify the owner account." }), {
+              status: 403, headers: { "Content-Type": "application/json", ...corsHeaders }
+            });
+          }
+          if (String(body.role || "").toUpperCase() === "SUPER_ADMIN" && emailLower !== ownerEmail) {
+            return new Response(JSON.stringify({ error: "FORBIDDEN", message: "Only the configured owner account may have the SUPER_ADMIN role." }), {
+              status: 403, headers: { "Content-Type": "application/json", ...corsHeaders }
+            });
+          }
+          if (providedPassword && providedPassword.trim().length < 12) {
+            return new Response(JSON.stringify({ error: "WEAK_PASSWORD", message: "Passwords must contain at least 12 characters." }), {
+              status: 400, headers: { "Content-Type": "application/json", ...corsHeaders }
+            });
+          }
 
           // Load current provisioned users from R2
           const r2Users = await loadR2ProvisionedUsers();
@@ -7657,6 +7864,11 @@ export default {
             (usernameLower && (u.username || "").toLowerCase().trim() === usernameLower) ||
             u.id === userId
           );
+          if (idx === -1 && providedPassword.trim().length < 12) {
+            return new Response(JSON.stringify({ error: "PASSWORD_REQUIRED", message: "Set an individual password with at least 12 characters." }), {
+              status: 400, headers: { "Content-Type": "application/json", ...corsHeaders }
+            });
+          }
 
           const isSena = (body.school || "").toLowerCase().includes("sena yerosen");
           const assignedBranch = isSena ? "Adama" : (body.branch || "Addis Ababa");
@@ -7665,8 +7877,7 @@ export default {
             id: userId,
             username: body.username || (emailLower.split("@")[0] || "user"),
             email: body.email || (usernameLower ? `${usernameLower}@gmail.com` : ""),
-            password: body.password || "12345678",
-            passwordHash: "$2a$10$dHk02jC68cGDIl6bZh3b..fw9J3Qnipf/hA./8KqMD8mcO.SEjxtq",
+            password: providedPassword.trim() || (idx !== -1 ? (r2Users[idx].password || "") : ""),
             role: body.role || "SENDER",
             boundDeviceId: body.boundDeviceId !== undefined ? body.boundDeviceId : null,
             boundDeviceInfo: body.boundDeviceInfo || null,

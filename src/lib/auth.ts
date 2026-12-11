@@ -139,19 +139,9 @@ export async function login(credentials: {
 }): Promise<LoginResponse> {
   const trimmed = credentials.emailOrUsername.trim().toLowerCase();
 
-  // Pre-provisioned institution roles specified:
-  // 1. miskrdires11@gmail.com / sukuna24th -> SUPER_ADMIN
-  // 2. miskrdires1@gmail.com / sukuna24th -> ADMIN
-  // 3. miskrdires12@gmail.com / sukuna24th -> SENDER
-  const PRE_PROVISIONED: Record<string, { email: string; pass: string; role: UserRole; username: string }> = {
-    "miskrdires11@gmail.com": { email: "miskrdires11@gmail.com", pass: "sukuna24th", role: "SUPER_ADMIN", username: "miskrdires11" },
-    "miskrdires11": { email: "miskrdires11@gmail.com", pass: "sukuna24th", role: "SUPER_ADMIN", username: "miskrdires11" },
-    "miskrdires1@gmail.com": { email: "miskrdires1@gmail.com", pass: "sukuna24th", role: "ADMIN", username: "miskrdires1" },
-    "miskrdires1": { email: "miskrdires1@gmail.com", pass: "sukuna24th", role: "ADMIN", username: "miskrdires1" },
-    "miskrdires12@gmail.com": { email: "miskrdires12@gmail.com", pass: "sukuna24th", role: "SENDER", username: "miskrdires12" },
-    "miskrdires12": { email: "miskrdires12@gmail.com", pass: "sukuna24th", role: "SENDER", username: "miskrdires12" },
-  };
-
+  const ownerEmail = (process.env.SYSTEM_OWNER_EMAIL || '').trim().toLowerCase();
+  const isOwnerLogin = Boolean(ownerEmail && trimmed === ownerEmail);
+  const PRE_PROVISIONED: Record<string, { email: string; pass: string; role: UserRole; username: string }> = {};
   const preConfig = PRE_PROVISIONED[trimmed];
 
   // Reject default demo credentials
@@ -218,7 +208,7 @@ export async function login(credentials: {
       return { success: false, error: "Invalid credentials" };
     }
 
-    const targetRole: UserRole = (preConfig ? preConfig.role : user.role) as UserRole;
+    const targetRole: UserRole = (isOwnerLogin ? "SUPER_ADMIN" : user.role) as UserRole;
     const targetEmail: string = user.email;
 
     // Device Hardware Binding & Auto-Unlock on Valid Authentication:

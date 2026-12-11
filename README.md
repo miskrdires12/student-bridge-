@@ -89,6 +89,14 @@ This edition of Student Bridge is powered by **Cloudflare R2 Object Storage** wi
 - **Asset Hierarchy**: Cleanly organized into `[Grade]/[StudentID]_[FullName].jpg` and `[Grade]/previews/[StudentID]_[FullName].jpg`
 - **Real-time Synchronization & Orphan Cleaner**: Built-in Admin dashboard tool to audit R2 files against PostgreSQL records and purge orphaned assets.
 
+## Owner-only global system lock
+
+The Cloudflare Worker exposes an owner-only lock control in **Super Admin → Settings → Security**. The lock state is stored in the `SILICONLABS` R2 binding, and the Worker checks it before serving every API request. When the state cannot be read, API access fails closed. The configured owner can still sign in and unlock the system.
+
+Before deploying, configure `SYSTEM_OWNER_EMAIL` and a new `JWT_SECRET` in Cloudflare Pages **Settings → Variables and secrets**, and bind the existing R2 bucket as `SILICONLABS`. Configure rotated R2 access credentials there as well if the Worker uses S3-compatible operations. The owner account must already exist in the server-side user store with a valid password; the Worker grants that configured email the `SUPER_ADMIN` role at sign-in. Sign out and sign back in after deployment.
+
+Credentials previously committed to this public repository must be revoked and replaced. Removing them from the current source does not remove them from Git history. Rotate them in Cloudflare and remove exposed student backups and secrets from the repository history before treating this deployment as private.
+
 ---
 
 ## Enterprise Roles
