@@ -1,3 +1,4 @@
+import { ensureDownloadGrant } from '@/lib/ownerGuard';
 "use client";
 
 // ============================================================================
@@ -336,7 +337,8 @@ export function DatabaseClient({
   });
 
   // Export filtered logs to CSV
-  const handleExportCSV = () => {
+  const handleExportCSV = async () => {
+    if (!(await ensureDownloadGrant())) return;
     if (filteredLogs.length === 0) return;
 
     const headers = ["Timestamp", "Action", "EntityType", "Operator", "Role", "IPAddress", "Metadata"];
@@ -361,7 +363,8 @@ export function DatabaseClient({
   };
 
   // Export filtered logs to JSON
-  const handleExportJSON = () => {
+  const handleExportJSON = async () => {
+    if (!(await ensureDownloadGrant())) return;
     if (filteredLogs.length === 0) return;
 
     const jsonContent = JSON.stringify(filteredLogs, null, 2);

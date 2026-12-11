@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { ensureDownloadGrant } from '@/lib/ownerGuard';
 import {
   Radio,
   Activity,
@@ -545,7 +546,8 @@ export const TelemetricVelocityPage: React.FC = () => {
     });
   }, [sendersList, searchQuery, statusFilter, selectedBranchFilter]);
 
-  const exportVelocityReportCsv = () => {
+  const exportVelocityReportCsv = async () => {
+    if (!(await ensureDownloadGrant())) return;
     const headers = 'Operator,Branch,Campus,Transmission Speed (rec/min),Time Spent / Student (sec),Velocity Level,Current Session,Today (0-Start),Week,Month,Total,Daily Target,Last Server Activity,1-Device Lock,Status';
     const rows = filteredSenders.map(s => {
       const isOnline = s.status === 'Active' || s.today > 0;

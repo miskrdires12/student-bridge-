@@ -95,3 +95,12 @@ CREATE TABLE IF NOT EXISTS r2_scan_snapshot (
   byPrefix TEXT NOT NULL,
   scannedAt INTEGER NOT NULL
 );
+
+-- The owner's control surface: the one-way digest of the passphrase, the terminal the shutdown switch
+-- is allowed to fire from, the freeze state itself, and the failed-attempt throttle. Values are JSON.
+-- Nothing here can be turned back into the passphrase, and nothing else in the database references it.
+CREATE TABLE IF NOT EXISTS owner_control (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updatedAt INTEGER NOT NULL
+);

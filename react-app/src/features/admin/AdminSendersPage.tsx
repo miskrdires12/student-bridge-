@@ -10,6 +10,7 @@ import {
   refreshFleetTelemetry, getFleetTelemetrySnapshot, SenderMetrics
 } from '@/lib/store';
 import { User as UserType } from '@/types';
+import { ensureDownloadGrant } from '@/lib/ownerGuard';
 import {
   PageShell, PageHero, FactGrid, FactCard, SectionCard, ToolbarButton, PrimaryButton
 } from '@/components/ui/PageKit';
@@ -205,7 +206,8 @@ export const AdminSendersPage: React.FC = () => {
     loadData();
   };
 
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
+    if (!(await ensureDownloadGrant())) return;
     const header = ['Username', 'Email', 'Role', 'Station', 'Bound Device', 'Active Today', 'Total Records', 'Terminal Status'];
     const rows = filteredUsers.map(u => {
       const m = metricFor(u);

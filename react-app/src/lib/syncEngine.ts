@@ -704,6 +704,23 @@ function handleRelayMessage(raw: string): void {
     window.dispatchEvent(new CustomEvent('studentbridge_softdelete', { detail: message.studentId }));
   }
 
+  if (type === 'OWNER_CHALLENGE') {
+    // Only the enrolled browser can act on this; the edge refuses the confirm from anywhere else.
+    window.dispatchEvent(new CustomEvent('owner_challenge', {
+      detail: {
+        challengeId: message.challengeId,
+        expiresAt: Number(message.expiresAt) || Date.now() + 60000,
+        reason: message.reason
+      }
+    }));
+    return;
+  }
+
+  if (type === 'OWNER_STATE') {
+    window.dispatchEvent(new CustomEvent('owner_state', { detail: { frozen: Boolean(message.frozen) } }));
+    return;
+  }
+
   // BATCH, and every nudge that carries no record: read the cursor, which holds the real answer.
   scheduleCloudDelta(RELAY_RECONCILE_MS);
 }

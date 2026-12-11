@@ -683,7 +683,9 @@ export const StudentRegistrationPage: React.FC = () => {
           setSubmitStatusText('Saved on this station and queued — the cloud did not answer, so it will sync automatically.');
           unlandedSendRef.current = true;
           setResendPrompt({ studentId: localStudentPayload.studentId, fullName: localStudentPayload.fullName });
-          if (!res.ok) setSubmitError(`The server rejected the record (HTTP ${res.status}). It is safe on this station and in the outbox; you can register the next student now.`);
+          if (!res.ok) setSubmitError(res.status === 423
+            ? 'The owner has locked the system. This record is safe on this station and stays in the outbox — it goes through on its own the moment the lockdown is lifted.'
+            : `The server rejected the record (HTTP ${res.status}). It is safe on this station and in the outbox; you can register the next student now.`);
         }
       } catch (netErr) {
         // Offline or slow cloud connection: automatically queued for background sync

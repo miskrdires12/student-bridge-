@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, AlertTriangle, Download, RefreshCw, ShieldAlert, Users, Database, UserCheck, UserX } from 'lucide-react';
 import { getAuthHeaders } from '@/lib/store';
+import { ensureDownloadGrant } from '@/lib/ownerGuard';
 import { PageShell, PageHero, FactGrid, FactCard, SectionCard, ToolbarButton, PrimaryButton, Chip } from '@/components/ui/PageKit';
 
 // The payroll a person is paid from has to come from the row store, in the calendar the stations
@@ -95,8 +96,9 @@ export const SenderPayrollPage: React.FC = () => {
 
   const reviewCount = useMemo(() => senders.filter(s => s.needsReview).length, [senders]);
 
-  const exportCsv = () => {
+  const exportCsv = async () => {
     if (!data) return;
+    if (!(await ensureDownloadGrant())) return;
     const head = ['Sender', 'Account id', 'Role', 'Branch', 'School', 'Today', 'This week', 'This month', `Range ${data.range?.from}..${data.range?.to}`, 'Needs review', 'Review reasons', 'Spelling variants', 'Sender ids on the rows'];
     const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const lines = [head.map(esc).join(',')];

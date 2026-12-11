@@ -3,6 +3,7 @@ import { Layers, Download, CheckCircle2, FileText, BarChart3, Users, Database, S
 import { getStudents, getUsers } from '@/lib/store';
 import { PageShell, PageHero, FactGrid, FactCard, SectionCard, PrimaryButton } from '@/components/ui/PageKit';
 import { useRegistryVersion } from '@/lib/useRegistryVersion';
+import { ensureDownloadGrant } from '@/lib/ownerGuard';
 
 export const AdminReportsPage: React.FC = () => {
   const [downloadedReport, setDownloadedReport] = useState<string | null>(null);
@@ -11,7 +12,8 @@ export const AdminReportsPage: React.FC = () => {
   const students = React.useMemo(() => getStudents(), [registryVersion]);
   const users = getUsers();
 
-  const handleDownloadReport = (reportName: string) => {
+  const handleDownloadReport = async (reportName: string) => {
+    if (!(await ensureDownloadGrant())) return;
     setDownloadedReport(reportName);
     setTimeout(() => setDownloadedReport(null), 3000);
 

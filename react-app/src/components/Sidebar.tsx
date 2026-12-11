@@ -4,7 +4,7 @@ import {
   Users, Layers, Settings,
   UserPlus, LayoutGrid, CheckSquare, BarChart2,
   Smartphone, Activity, AlertTriangle, TrendingUp,
-  LogOut, Database, X, Shield, HardDrive
+  LogOut, Database, X, Shield, HardDrive, Lock
 } from 'lucide-react';
 import { getCurrentUser, setCurrentUser } from '@/lib/store';
 import { UserRole } from '@/types';
@@ -58,6 +58,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       showShield: true,
       items: [
         { to: '/admin/dashboard', label: 'Live Dashboard & Metrics', icon: LayoutGrid, iconColor: 'text-[#7C8B70]' },
+        { to: '/super-admin/apk-monitor', label: 'School APK Monitor', icon: Smartphone, iconColor: 'text-[#85E510]' },
         { to: '/super-admin/telemetric-velocity', label: 'Telemetric Velocity & Fleet', icon: Activity, iconColor: 'text-[#85E510]' },
         { to: '/receiver/students', label: 'Student Directory & Records', icon: Users, iconColor: 'text-[#7C8B70]' },
         { to: '/sender/register', label: 'Student Registration', icon: UserPlus, iconColor: 'text-[#7C8B70]' },
@@ -67,6 +68,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       title: '',
       showShield: false,
       items: [
+        { to: '/super-admin/owner', label: 'Owner Control & Shutdown', icon: Lock, iconColor: 'text-rose-600' },
         { to: '/super-admin/users', label: 'Provision Operators & RBAC', icon: Shield, iconColor: 'text-amber-500' },
         { to: '/admin/payroll', label: 'Sender Payroll Report', icon: TrendingUp, iconColor: 'text-[#4D8A07]' },
         { to: '/super-admin/database', label: 'Database & Audit Logs', icon: Database, iconColor: 'text-blue-500' },
@@ -96,7 +98,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       items: [
         { to: '/receiver/students', label: 'Student Directory & Records', icon: Users, iconColor: 'text-[#7C8B70]' },
         { to: '/receiver/telemetric-velocity', label: 'Telemetric Velocity & Fleet', icon: Activity, iconColor: 'text-[#85E510]' },
-        { to: '/receiver/storage', label: 'Storage Capacity & Zero-Egress Command', icon: HardDrive, iconColor: 'text-cyan-500' },
         { to: '/receiver/database', label: 'Database & PostgreSQL Ledger', icon: Database, iconColor: 'text-blue-500' },
       ]
     },
@@ -113,6 +114,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       showShield: true,
       items: [
         { to: '/admin/dashboard', label: 'Live Dashboard & Metrics', icon: LayoutGrid, iconColor: 'text-[#7C8B70]' },
+        { to: '/admin/apk-monitor', label: 'School APK Monitor', icon: Smartphone, iconColor: 'text-[#85E510]' },
         { to: '/admin/telemetric-velocity', label: 'Telemetric Velocity & Fleet', icon: Activity, iconColor: 'text-[#85E510]' },
         { to: '/admin/senders', label: 'Provision Operators & RBAC', icon: Shield, iconColor: 'text-amber-500' },
         { to: '/admin/payroll', label: 'Sender Payroll Report', icon: TrendingUp, iconColor: 'text-[#4D8A07]' },

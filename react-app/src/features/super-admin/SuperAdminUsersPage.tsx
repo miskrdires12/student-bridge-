@@ -10,6 +10,7 @@ import {
   getAllSendersMetrics, refreshFleetTelemetry, getFleetTelemetrySnapshot, SenderMetrics
 } from '@/lib/store';
 import { User, UserRole } from '@/types';
+import { ensureDownloadGrant } from '@/lib/ownerGuard';
 import {
   PageShell, PageHero, FactGrid, FactCard, SectionCard, ToolbarButton, PrimaryButton
 } from '@/components/ui/PageKit';
@@ -202,7 +203,8 @@ export const SuperAdminUsersPage: React.FC = () => {
     notify(`Account provisioned for ${cleanUsername} (${newRole.replace('_', ' ')}).`);
   };
 
-  const handleExportCSV = () => {
+  const handleExportCSV = async () => {
+    if (!(await ensureDownloadGrant())) return;
     const headers = ['Username', 'Email', 'Role', 'Branch', 'School', 'Bound Device', 'Active Today', 'Total Records', 'Status'];
     const rows = filteredUsers.map(u => {
       const m = metricFor(u);

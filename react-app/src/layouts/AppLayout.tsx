@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Outlet, useLocation, useNavigate, Navigate } from 'react-router-dom';
 import { Header } from '@/components/Header';
 import { Sidebar } from '@/components/Sidebar';
+import { OwnerGuardRoot } from '@/components/OwnerGate';
 import { UserRole } from '@/types';
 import { getCurrentUser, setCurrentUser, getOrCreateDeviceId, getAuthHeaders } from '@/lib/store';
 import { LockKeyhole, LoaderCircle, LogOut, ShieldAlert } from 'lucide-react';
@@ -107,6 +108,9 @@ export const AppLayout: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#0B1118] flex font-sans selection:bg-[#9EE617] selection:text-[#062404] w-full max-w-full transition-colors">
+      {/* The lock banner, the passphrase dialog and the shutdown confirmation live above every station. */}
+      <OwnerGuardRoot />
+
       {/* Role-Specific Persistent Sidebar */}
       <Sidebar
         currentStation={currentStation}

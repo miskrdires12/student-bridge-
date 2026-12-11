@@ -10,6 +10,7 @@ import {
 } from '@/lib/store';
 import { PageShell, PageHero, FactGrid, FactCard } from '@/components/ui/PageKit';
 import { useRegistryVersion } from '@/lib/useRegistryVersion';
+import { ensureDownloadGrant } from '@/lib/ownerGuard';
 
 export const ReceiverExportsPage: React.FC = () => {
   const [selectedFormat, setSelectedFormat] = useState<'zip' | 'csv' | 'excel' | 'manifest'>('csv');
@@ -72,7 +73,8 @@ export const ReceiverExportsPage: React.FC = () => {
     }, 1200);
   };
 
-  const exportRealCSV = () => {
+  const exportRealCSV = async () => {
+    if (!(await ensureDownloadGrant())) return;
     try {
       // Exact required header format: Name StudentId Sex Grade BloodType Phone @photo @qr
       const headers = ['Name', 'StudentId', 'Sex', 'Grade', 'BloodType', 'Phone', '@photo', '@qr'];
@@ -133,7 +135,8 @@ export const ReceiverExportsPage: React.FC = () => {
     }
   };
 
-  const exportPhotoManifest = () => {
+  const exportPhotoManifest = async () => {
+    if (!(await ensureDownloadGrant())) return;
     try {
       const withPhoto = students.filter(s => getPhotoEncodeClass(s) === 'Encoded');
       const missing = students.filter(s => getPhotoEncodeClass(s) !== 'Encoded');
@@ -180,6 +183,7 @@ export const ReceiverExportsPage: React.FC = () => {
   };
 
   const exportClassifiedZip = async () => {
+    if (!(await ensureDownloadGrant())) return;
     const zip = new JSZip();
     // A workstation export is bounded to the first 100 records so the browser is not asked to
     // hold thousands of portraits in memory. The cap is stated in the format description.

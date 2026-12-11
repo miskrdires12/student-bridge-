@@ -26,6 +26,7 @@ import { TelemetricVelocityPage } from '@/features/receiver/TelemetricVelocityPa
 
 // Admin Pages
 import { AdminDashboardPage } from '@/features/admin/AdminDashboardPage';
+import { ApkMonitorPage } from '@/features/admin/ApkMonitorPage';
 import { AdminTasksPage } from '@/features/admin/AdminTasksPage';
 import { AdminSendersPage } from '@/features/admin/AdminSendersPage';
 import { AdminReviewsPage } from '@/features/admin/AdminReviewsPage';
@@ -47,6 +48,7 @@ import { DatabaseControlPage } from '@/features/super-admin/DatabaseControlPage'
 import { SuperAdminStoragePage } from '@/features/super-admin/SuperAdminStoragePage';
 import { AuditLogsPage } from '@/features/super-admin/AuditLogsPage';
 import { SuperAdminSettingsPage } from '@/features/super-admin/SuperAdminSettingsPage';
+import { OwnerControlPage } from '@/features/super-admin/OwnerControlPage';
 import { ReceiverImportPage } from '@/features/receiver/ReceiverImportPage';
 
 import { getCurrentUser } from '@/lib/store';
@@ -85,6 +87,10 @@ export const App: React.FC = () => {
 
           {/* Operational Stations under Unified AppLayout */}
           <Route element={<AppLayout />}>
+            {/* Owner-only control surface, reachable from either console station. */}
+            <Route path="/super-admin/owner" element={<OwnerControlPage />} />
+            <Route path="/admin/owner" element={<OwnerControlPage />} />
+
             {/* 1. Sender Workspace (Strictly Register Student and Settings) */}
             <Route path="/sender/register" element={<StudentRegistrationPage />} />
             <Route path="/sender/settings" element={<SenderSettingsPage />} />
@@ -106,6 +112,7 @@ export const App: React.FC = () => {
 
             {/* 3. Admin Workspace */}
             <Route path="/admin/dashboard" element={<AdminDashboardPage />} />
+            <Route path="/admin/apk-monitor" element={<ApkMonitorPage />} />
             <Route path="/admin/telemetric-velocity" element={<TelemetricVelocityPage />} />
             <Route path="/admin/senders" element={<AdminSendersPage />} />
             <Route path="/admin/users" element={<AdminSendersPage />} />
@@ -123,6 +130,7 @@ export const App: React.FC = () => {
             {/* 4. Super Admin Workspace */}
             <Route path="/super-admin" element={<Navigate to="/super-admin/dashboard" replace />} />
             <Route path="/super-admin/dashboard" element={<SuperAdminDashboardPage />} />
+            <Route path="/super-admin/apk-monitor" element={<ApkMonitorPage />} />
             <Route path="/super-admin/telemetric-velocity" element={<TelemetricVelocityPage />} />
             <Route path="/super-admin/users" element={<SuperAdminUsersPage />} />
             <Route path="/super-admin/devices" element={<SuperAdminDevicesPage />} />
