@@ -20,6 +20,9 @@ export type LockdownStatus = {
   enrolledDevice?: string | null;
   enrolledAt?: string | null;
   linkedDevices?: string[];
+  telegramReady?: boolean;
+  heldAccounts?: { account: string; role?: string; heldAt?: string | null; note?: string }[];
+  signNotices?: { account: string; role?: string; deviceId?: string; at?: number | null }[];
   wiped?: boolean;
   wipeMarker?: { wiped?: boolean; wipedAt?: string; stagedAt?: string; archivePrefix?: string; counts?: Record<string, number>; erased?: Record<string, number | string> } | null;
   pending?: { expiresAt: number } | null;
@@ -315,4 +318,20 @@ export async function undoWipe(confirmText: string): Promise<WipeResult> {
   if (!passphrase) return { ok: false, message: 'Cancelled.' };
   const { data } = await postJson('/api/system/delete-all', { passphrase, confirmText, undo: true });
   return { ok: Boolean(data?.ok), wiped: Boolean(data?.wiped), message: data?.message || 'Could not reach the system.' };
+}
+
+/**
+ * Backs an account out of the hold the owner put it under from the phone. The passphrase is asked for
+ * because releasing is a privilege decision, and this card is the only way back when the phone is not
+ * at hand.
+ */
+export async function releaseHeldAccount(account: string): Promise<{ ok: boolean; message: string }> {
+  const passphrase = await askOwnerPassphrase(
+    'arm',
+    'Release this account',
+    `${account} was held by a tap on the owner phone. Releasing it needs the passphrase — until then it cannot sign in.`
+  );
+  if (!passphrase) return { ok: false, message: 'Cancelled.' };
+  const { data } = await postJson('/api/system/lockdown/release-hold', { passphrase, account });
+  return { ok: Boolean(data?.ok), message: data?.message || data?.error || 'The system refused the request.' };
 }

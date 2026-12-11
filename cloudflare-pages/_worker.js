@@ -1971,6 +1971,216 @@ async function clearOwnerControl(env, key) {
   }
 }
 
+// -----------------------------------------------------------------------------
+// OWNER SIGNAL — every sign-in reported to the owner's phone, with a hold switch
+// -----------------------------------------------------------------------------
+//
+// The owner asked to be told each time someone enters the system and to be able to say no. A Pages
+// Worker cannot hold a Telegram long-poll open, so the edge pushes each sign-in into the owner's chat
+// as an inline-button message and answers the tap on /api/telegram/webhook. Until the secrets are put,
+// every function below returns without touching the network — the feature is inert, not broken.
+//
+// The order is deliberate: the notice is sent *after* the session is minted and a decline removes the
+// account rather than gating the first login. A gate terminal on a rural link that has to wait for one
+// person to wake up and tap a phone is an outage, and the gate cannot be that. So a held account is
+// refused at its next login and every request of a live session stops at the front gate — the tap
+// takes effect in seconds, just not before the door it is watching has already opened.
+
+const OWNER_SIGNAL_KEYS = { pending: "owner_signal_pending", held: "owner_signal_held" };
+const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
+const PENDING_CAP = 120;
+const HELD_CAP = 400;
+// The hold list is consulted on every authenticated request, so it is cached per isolate the same way
+// the freeze flag is. Four seconds is how long a held account can still be served anywhere in the fleet.
+const HELD_FRESH_MS = 4000;
+let heldCache = { at: 0, list: null };
+
+function ownerSignalConfig(env) {
+  const token = String((env && env.TELEGRAM_BOT_TOKEN) || "").trim();
+  const chat = String((env && env.TELEGRAM_CHAT_ID) || "").trim();
+  if (!token || !chat) return null;
+  return { token, chat, secret: String((env && env.TELEGRAM_WEBHOOK_SECRET) || "").trim() };
+}
+
+function telegramEsc(value) {
+  return String(value == null ? "" : value).replace(/[&<>]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[ch]);
+}
+
+async function readHeldRaw(env) {
+  const stored = await readOwnerControl(env, OWNER_SIGNAL_KEYS.held);
+  return Array.isArray(stored && stored.list) ? stored.list : [];
+}
+
+async function readHeldAccounts(env, force) {
+  if (!force && heldCache.list && Date.now() - heldCache.at < HELD_FRESH_MS) return heldCache.list;
+  const list = await readHeldRaw(env);
+  heldCache = { at: Date.now(), list };
+  return list;
+}
+
+// A hold is written against the account, not the terminal or the token: the aliases this edge accepts at
+// login (id, email, username, bare handle) all resolve to the same person.
+function accountIsHeld(list, who) {
+  const names = [
+    String((who && who.sub) || ""),
+    String((who && who.id) || ""),
+    String((who && who.email) || "").toLowerCase(),
+    String((who && who.username) || "").toLowerCase()
+  ].filter(Boolean);
+  if (!names.length) return null;
+  const handle = names[names.length - 1].split("@")[0];
+  return (list || []).find(h => {
+    if (!h) return false;
+    const keys = [String(h.sub || ""), String(h.email || "").toLowerCase(), String(h.username || "").toLowerCase()]
+      .filter(Boolean);
+    if (keys.some(k => names.includes(k))) return true;
+    return Boolean(handle) && keys.includes(handle);
+  }) || null;
+}
+
+async function holdAccount(env, entry, note, actor) {
+  const list = await readHeldRaw(env);
+  const row = {
+    sub: String(entry.sub || entry.id || ""),
+    email: String(entry.email || ""),
+    username: String(entry.username || ""),
+    role: String(entry.role || ""),
+    heldAt: new Date().toISOString(),
+    note: String(note || "declined from the phone"),
+    actor: String(actor || "owner")
+  };
+  if (!row.sub && !row.email && !row.username) return { ok: false, reason: "NO_IDENTITY" };
+  const kept = list.filter(h => h && !(h.sub === row.sub && row.sub) && !(h.email && row.email && h.email === row.email));
+  kept.unshift(row);
+  const next = kept.slice(0, HELD_CAP);
+  const wrote = await writeOwnerControl(env, OWNER_SIGNAL_KEYS.held, { list: next, updatedAt: Date.now() });
+  heldCache = { at: Date.now(), list: next };
+  return { ok: wrote, row };
+}
+
+// Releasing is the only way back in, so it has to be reachable when the phone is not: the Owner Control
+// console does it with the passphrase.
+async function releaseAccount(env, needle) {
+  const term = String(needle || "").toLowerCase().trim();
+  if (!term) return { ok: false, reason: "NOTHING_NAMED" };
+  const list = await readHeldRaw(env);
+  const handle = term.split("@")[0];
+  const next = list.filter(h => h && !(String(h.sub || "").toLowerCase() === term ||
+    String(h.email || "").toLowerCase() === term ||
+    String(h.username || "").toLowerCase() === term ||
+    String(h.username || "").toLowerCase() === handle));
+  if (next.length === list.length) return { ok: false, reason: "NOT_HELD" };
+  const wrote = await writeOwnerControl(env, OWNER_SIGNAL_KEYS.held, { list: next, updatedAt: Date.now() });
+  heldCache = { at: Date.now(), list: next };
+  return { ok: wrote, released: list.length - next.length };
+}
+
+async function readPendingSignins(env) {
+  const stored = await readOwnerControl(env, OWNER_SIGNAL_KEYS.pending);
+  const map = stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
+  const now = Date.now();
+  const fresh = {};
+  Object.keys(map).forEach(k => {
+    const row = map[k];
+    if (row && Number(row.expiresAt) > now) fresh[k] = row;
+  });
+  return fresh;
+}
+
+async function addPendingSignin(env, entry) {
+  const map = await readPendingSignins(env);
+  map[entry.id] = entry;
+  const keys = Object.keys(map);
+  if (keys.length > PENDING_CAP) {
+    keys.sort((a, b) => Number(map[a].expiresAt || 0) - Number(map[b].expiresAt || 0))
+      .slice(0, keys.length - PENDING_CAP)
+      .forEach(k => delete map[k]);
+  }
+  return writeOwnerControl(env, OWNER_SIGNAL_KEYS.pending, map);
+}
+
+async function takePendingSignin(env, id) {
+  const map = await readPendingSignins(env);
+  const entry = map[id] || null;
+  if (entry) {
+    delete map[id];
+    await writeOwnerControl(env, OWNER_SIGNAL_KEYS.pending, map);
+  }
+  return entry;
+}
+
+function telegramCall(cfg, method, payload) {
+  return externalFetch(`https://api.telegram.org/bot${cfg.token}/${method}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined
+  }).then(res => res.json().catch(() => ({ ok: false }))).catch(() => ({ ok: false }))
+}
+
+// Returns without throwing: a sign-in must never fail because the notice could not be delivered, and the
+// audit line below records the attempt either way.
+async function notifyOwnerSignIn(env, info) {
+  const cfg = ownerSignalConfig(env);
+  if (!cfg) return { sent: false, reason: "NOT_CONFIGURED" };
+
+  const id = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())).replace(/-/g, "").slice(0, 12);
+  const when = new Date().toISOString().replace("T", " ").slice(0, 16) + " UTC";
+  const who = info.email || info.username || info.sub;
+  const lines = [
+    `<b>StudentBridge sign-in</b>`,
+    `${telegramEsc(who)} — ${telegramEsc(info.role || "SENDER")}`,
+    `terminal ${telegramEsc(info.deviceId || "unknown")}`,
+    `${telegramEsc(info.branch || "no campus set")} · ${when}`
+  ];
+  const text = lines.join("\n");
+  const keyboard = {
+    inline_keyboard: [[
+      { text: "✓ Let it stand", callback_data: `sb:ok:${id}` },
+      { text: "⛔ Hold this account", callback_data: `sb:no:${id}` }
+    ]]
+  };
+
+  const wrote = await addPendingSignin(env, {
+    id,
+    sub: info.sub || "",
+    email: info.email || "",
+    username: info.username || "",
+    role: info.role || "",
+    deviceId: info.deviceId || "",
+    at: Date.now(),
+    expiresAt: Date.now() + PENDING_TTL_MS
+  });
+
+  const res = await telegramCall(cfg, "sendMessage", {
+    chat_id: cfg.chat,
+    text,
+    parse_mode: "HTML",
+    disable_web_page_preview: true,
+    reply_markup: keyboard
+  });
+  if (!res || res.ok !== true) {
+    if (wrote) await takePendingSignin(env, id).catch(() => {});
+    return { sent: false, reason: "TELEGRAM_REFUSED" };
+  }
+  return { sent: true, noticeId: id, messageId: res.result && res.result.message_id };
+}
+
+async function answerTelegramQuery(cfg, queryId, text) {
+  if (!cfg || !queryId) return;
+  await telegramCall(cfg, "answerCallbackQuery", { callback_query_id: queryId, text: text || "" });
+}
+
+async function editTelegramNotice(cfg, source, text) {
+  if (!cfg || !source || !source.message_id) return;
+  await telegramCall(cfg, "editMessageText", {
+    chat_id: source.chat && source.chat.id ? source.chat.id : cfg.chat,
+    message_id: source.message_id,
+    text,
+    parse_mode: "HTML"
+  });
+}
+
 async function deriveOwnerDigest(passphrase, saltB64, iterations) {
   const enc = new TextEncoder();
   const baseKey = await crypto.subtle.importKey("raw", enc.encode(String(passphrase)), "PBKDF2", false, ["deriveBits"]);
@@ -2105,13 +2315,16 @@ async function verifyOwnerPassphraseAttempt(env, phrase) {
 // the lockdown routes (a shutdown nobody can lift is not a shutdown, it is an outage), sign-in (the
 // owner has to reach the console to lift it), the heartbeat and delivery acknowledgements of records
 // the edge already accepted (these are what keep the two sides of the gate agreeing while nothing new
-// arrives), and the passphrase exchange that buys a download window during the freeze.
+// arrives), and the passphrase exchange that buys a download window during the freeze. The Telegram
+// webhook is in it too: a decline from the owner's phone has to land while the system is shut, and that
+// route answers only to the webhook secret and the owner's own chat id, never to a station.
 const FROZEN_OPEN_PREFIXES = [
   "/api/system/lockdown",
   "/api/auth/login",
   "/api/attendance/heartbeat",
   "/api/students/delivery",
   "/api/owner/download-key",
+  "/api/telegram/",
   "/api/relay/"
 ];
 
@@ -2137,6 +2350,29 @@ async function gateFrozenWrite(env, url, method) {
   const state = await readLockdownState(env);
   if (!state || state.frozen !== true) return null;
   return lockdownBlockReply(state);
+}
+
+// The other half of the hold: an account the owner declined keeps its signed session for at most the
+// cache window above, then every route refuses it. Checking it here rather than inside each handler is
+// what stops a route added next month from forgetting the rule.
+async function gateHeldAccount(request, env, pathname) {
+  // Static files carry no authority, and refusing them would break the sign-in page that explains the hold.
+  if (!String(pathname || "").startsWith("/api/")) return null;
+  if (!ownerSignalConfig(env)) return null;
+  const list = await readHeldAccounts(env);
+  if (!list.length) return null;
+  const caller = await authenticateRequest(request);
+  if (!caller || caller.authLevel !== "token") return null;
+  const held = accountIsHeld(list, caller);
+  if (!held) return null;
+  return jsonReply({
+    ok: false,
+    error: "OWNER_HOLD",
+    code: "OWNER_HOLD",
+    message: "The owner has held this account out of the system. Nothing you already sent is affected; sign in again once it is released.",
+    heldAt: held.heldAt || null,
+    note: held.note || ""
+  }, 403);
 }
 
 // Returns a Response when the route's own policy says this caller may not reach it, null otherwise.
@@ -4430,6 +4666,10 @@ export default {
     const freezeBlock = await gateFrozenWrite(env, url, request.method);
     if (freezeBlock) return freezeBlock;
 
+    // An account the owner held from their phone stops being served, session or no session.
+    const holdBlock = await gateHeldAccount(request, env, url.pathname);
+    if (holdBlock) return holdBlock;
+
     // Who is allowed to reach the parts of the system that describe and control it, rather than the
     // records it holds. Checked here as one table so a route added next month cannot be left open by
     // forgetting a line inside its own handler.
@@ -4481,6 +4721,22 @@ export default {
         enrolledDevice: enrolled ? enrolled.deviceId : null,
         enrolledAt: enrolled ? enrolled.enrolledAt : null,
         linkedDevices: enrolled ? [enrolled.deviceId, ...(Array.isArray(enrolled.devices) ? enrolled.devices.map(d => (d && d.deviceId) || d) : [])].map(String).filter(Boolean) : [],
+        heldAccounts: (await readHeldAccounts(env, true)).map(h => ({
+          account: h.email || h.username || h.sub,
+          role: h.role || "",
+          heldAt: h.heldAt || null,
+          note: h.note || ""
+        })),
+        signNotices: Object.values(await readPendingSignins(env))
+          .sort((a, b) => Number(b.at || 0) - Number(a.at || 0))
+          .slice(0, 30)
+          .map(n => ({
+            account: n.email || n.username || n.sub,
+            role: n.role || "",
+            deviceId: n.deviceId || "",
+            at: n.at || null
+          })),
+        telegramReady: Boolean(ownerSignalConfig(env)),
         wiped: await systemIsWiped(env),
         wipeMarker: (await readOwnerControl(env, OWNER_CONTROL_KEYS.wipe)) || null
       }, 200, { "Cache-Control": "no-store" });
@@ -4601,6 +4857,118 @@ export default {
       await writeOwnerControl(env, OWNER_CONTROL_KEYS.device, { deviceId: nextPrimary, enrolledAt: current.enrolledAt || new Date().toISOString(), devices: keep.map(d => ({ deviceId: d })) });
       await writeAuditLog({ action: "OWNER_DEVICE_UNLINKED", entityType: "System", entityId: "lockdown", details: `Shutdown control removed from terminal ${target}`, user: unlinkUser, metadataExtra: { device: target } }, ctx);
       return jsonReply({ ok: true, devices: [nextPrimary, ...keep].filter(Boolean), message: "That device can no longer fire the switch." }, 200, { "Cache-Control": "no-store" });
+    }
+
+    // Out of band: Telegram's servers call this with no session of ours, so it answers to the webhook
+    // secret header and to the owner's own chat id and nothing else. It is also frozen-open — a decline
+    // has to land while the system is shut down.
+    if (url.pathname === "/api/telegram/webhook" && request.method === "POST") {
+      const sigCfg = ownerSignalConfig(env);
+      if (!sigCfg || !sigCfg.secret) return new Response(null, { status: 404 });
+      const presented = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
+      if (!constantTimeCompare(presented, sigCfg.secret)) return new Response(null, { status: 403 });
+
+      let update = null;
+      try {
+        update = await request.json();
+      } catch (sigParseErr) {
+        return jsonReply({ ok: true }, 200);
+      }
+      const query = update && update.callback_query;
+      const data = String((query && query.data) || "");
+      const parts = data.split(":");
+      if (!query || parts[0] !== "sb" || (parts[1] !== "ok" && parts[1] !== "no") || !parts[2]) {
+        return jsonReply({ ok: true }, 200);
+      }
+
+      // Two proofs that this tap came from the owner: the chat the message sits in, and the account it
+      // was sent from. Anyone who can post into that chat can hold accounts, which is why the chat id is
+      // the owner's private one and not a group.
+      const chatId = String((query.message && query.message.chat && query.message.chat.id) || "");
+      const fromId = String((query.from && query.from.id) || "");
+      if (!constantTimeCompare(chatId, sigCfg.chat) || !constantTimeCompare(fromId, sigCfg.chat)) {
+        return jsonReply({ ok: false, error: "WRONG_CHAT" }, 403);
+      }
+
+      const source = query.message ? { chat: query.message.chat, message_id: query.message.id } : null;
+      const notice = await takePendingSignin(env, parts[2]);
+      if (!notice) {
+        await answerTelegramQuery(sigCfg, query.id, "That notice was already answered.");
+        return jsonReply({ ok: true }, 200);
+      }
+      const who = notice.email || notice.username || notice.sub;
+
+      if (parts[1] === "ok") {
+        await releaseAccount(env, notice.sub).catch(() => {});
+        await releaseAccount(env, notice.email).catch(() => {});
+        await writeAuditLog({
+          action: "OWNER_SIGNIN_APPROVED",
+          entityType: "Auth",
+          entityId: who,
+          details: `Owner let the sign-in of ${who} stand from terminal ${notice.deviceId || "unknown"}`,
+          user: { username: "owner-signal", role: "SUPER_ADMIN", email: "owner-signal" },
+          metadataExtra: { noticeId: notice.id, accountId: notice.sub }
+        }, ctx);
+        await editTelegramNotice(sigCfg, source,
+          `<b>✓ Left open</b>\n${telegramEsc(who)} (${telegramEsc(notice.role || "SENDER")}) stays signed in on ${telegramEsc(notice.deviceId || "unknown")}.`);
+        await answerTelegramQuery(sigCfg, query.id, "Left open.");
+        return jsonReply({ ok: true }, 200);
+      }
+
+      const ownerList = await readOwnerAccounts(env);
+      const handle = String(notice.email || who || "").toLowerCase().split("@")[0];
+      if (ownerList.has(handle) || ownerList.has(String(notice.email || "").toLowerCase())) {
+        await writeAuditLog({
+          action: "OWNER_HOLD_REFUSED_SELF",
+          entityType: "Auth",
+          entityId: who,
+          details: "A hold on the owner account was declined — that would shut the owner out of their own system.",
+          user: { username: "owner-signal", role: "SUPER_ADMIN", email: "owner-signal" }
+        }, ctx);
+        await editTelegramNotice(sigCfg, source,
+          `<b>That is your own account.</b>\nHolding it would lock you out, so nothing changed.`);
+        await answerTelegramQuery(sigCfg, query.id, "Your own account cannot be held.");
+        return jsonReply({ ok: true }, 200);
+      }
+
+      const held = await holdAccount(env, notice, "declined from the phone", "owner");
+      await writeAuditLog({
+        action: "OWNER_ACCOUNT_HELD",
+        entityType: "Auth",
+        entityId: who,
+        details: `Owner held ${who} out of the system after a sign-in on terminal ${notice.deviceId || "unknown"}`,
+        user: { username: "owner-signal", role: "SUPER_ADMIN", email: "owner-signal" },
+        metadataExtra: { noticeId: notice.id, accountId: notice.sub, recorded: Boolean(held && held.ok) }
+      }, ctx);
+      await editTelegramNotice(sigCfg, source,
+        `<b>⛔ Held</b>\n${telegramEsc(who)} is out of the system from now on and cannot sign back in until you release it from Owner Control.`);
+      await answerTelegramQuery(sigCfg, query.id, held && held.ok ? "Account held." : "Could not record the hold.");
+      return jsonReply({ ok: true, recorded: Boolean(held && held.ok) }, 200);
+    }
+
+    // The way back for an account held from the phone. Under /api/system/lockdown, so it is owner-only by
+    // the route table and stays reachable while the system is frozen.
+    if (url.pathname === "/api/system/lockdown/release-hold" && request.method === "POST") {
+      const holdUser = await authenticateRequest(request);
+      const holdGate = requireTokenSession(holdUser, ["SUPER_ADMIN"]);
+      if (holdGate) return holdGate;
+      const holdBody = await parseRequestBody(request);
+      const holdProved = await verifyOwnerPassphraseAttempt(env, String(holdBody.passphrase || ""));
+      if (!holdProved.ok) {
+        return jsonReply({ ok: false, error: holdProved.reason, message: holdProved.message }, 403, { "Cache-Control": "no-store" });
+      }
+      const released = await releaseAccount(env, holdBody.account || holdBody.email || holdBody.username);
+      if (!released.ok) {
+        return jsonReply({ ok: false, error: released.reason, message: "That account is not held." }, 400, { "Cache-Control": "no-store" });
+      }
+      await writeAuditLog({
+        action: "OWNER_ACCOUNT_RELEASED",
+        entityType: "Auth",
+        entityId: String(holdBody.account || ""),
+        details: `Owner released ${holdBody.account} — sign-in allowed again`,
+        user: holdUser
+      }, ctx);
+      return jsonReply({ ok: true, message: "That account can sign in again." }, 200, { "Cache-Control": "no-store" });
     }
 
     if (url.pathname === "/api/owner/download-key" && request.method === "POST") {
@@ -8866,6 +9234,28 @@ export default {
             });
           }
         }
+        // The owner held this account out from their phone. It is refused here as well as at the front
+        // gate, so it cannot take over a workstation or re-bind a terminal while it is held.
+        const heldNow = await readHeldAccounts(env);
+        const heldAs = heldNow.length
+          ? accountIsHeld(heldNow, { sub: user.id || ("usr-" + user.username), id: user.id, email: user.email, username: user.username })
+          : null;
+        if (heldAs) {
+          await writeAuditLog({
+            action: "OWNER_HOLD_REFUSED",
+            entityType: "Auth",
+            entityId: term,
+            details: `Sign-in refused: the owner held this account on ${heldAs.heldAt || "an earlier day"} (${heldAs.note || "declined"})`,
+            user: { username: term, role: user.role || "SENDER", email: user.email || term }
+          }, ctx);
+          return new Response(JSON.stringify({
+            error: "OWNER_HOLD",
+            code: "OWNER_HOLD",
+            message: "The owner has held this account out of the system. Records already sent are untouched. Ask the owner to release it from Owner Control.",
+            heldAt: heldAs.heldAt || null
+          }), { status: 403, headers: { "Content-Type": "application/json", ...corsHeaders } });
+        }
+
         // 1-Device Lock Enforcement (Field Senders on mobile devices are exempt)
         const isSender = user.role === "SENDER" || (body.role || "").toUpperCase() === "SENDER";
         const effectiveLock = edgeDeviceLocks.get(user.email?.toLowerCase()) || edgeDeviceLocks.get(user.id) || user.boundDeviceId;
@@ -8947,6 +9337,32 @@ export default {
           deviceId: clientHwId
         };
         const token = await signJwtToken(sessionPayload, SESSION_TTL_SECONDS);
+
+        // The notice goes out after the session exists, and never decides whether the person gets in:
+        // a hub that is asleep, or an owner who is asleep, must not stop a gate terminal working. What
+        // the tap does decide is whether the account survives — see the hold gate above.
+        if (ctx && typeof ctx.waitUntil === "function") {
+          ctx.waitUntil((async () => {
+            const signal = await notifyOwnerSignIn(env, {
+              sub: sessionPayload.sub,
+              email: user.email || "",
+              username: user.username || "",
+              role: resolvedRole,
+              branch: resolvedBranch,
+              deviceId: clientHwId
+            }).catch(() => ({ sent: false, reason: "SIGNAL_FAILED" }));
+            // The chat message expires as a record; this line does not, so the owner can always answer
+            // the question "who was in my system on Tuesday" even with no channel configured at all.
+            await writeAuditLog({
+              action: "OWNER_SIGNIN_LOGGED",
+              entityType: "Auth",
+              entityId: user.email || user.username || term,
+              details: `${resolvedRole} signed in on terminal ${clientHwId}${signal && signal.sent ? " · owner notified" : " · owner not notified"}`,
+              user: { username: user.username || term, role: resolvedRole, email: user.email || term },
+              metadataExtra: { notified: Boolean(signal && signal.sent), noticeId: (signal && signal.noticeId) || null }
+            }, ctx);
+          })().catch(() => {}));
+        }
 
         const cookieHeader = `sb_token=${encodeURIComponent(token)}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; SameSite=Lax; HttpOnly; Secure`;
 

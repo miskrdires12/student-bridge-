@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Lock, KeyRound, ShieldAlert, Smartphone, Unlock, XCircle } from 'lucide-react';
+import { AlertTriangle, BellRing, CheckCircle2, Lock, KeyRound, ShieldAlert, Smartphone, Unlock, XCircle } from 'lucide-react';
 import {
   armLockdown,
   askOwnerPassphrase,
   fetchLockdownStatus,
   linkCurrentDevice,
   registerOwnerPassphrase,
+  releaseHeldAccount,
   releaseLockdown,
   sealLegacyAccounts,
   unlinkOwnerDevice
@@ -22,6 +23,9 @@ type Status = {
   enrolledDevice?: string | null;
   enrolledAt?: string | null;
   linkedDevices?: string[];
+  telegramReady?: boolean;
+  heldAccounts?: { account: string; role?: string; heldAt?: string | null; note?: string }[];
+  signNotices?: { account: string; role?: string; deviceId?: string; at?: number | null }[];
   pending?: { expiresAt: number } | null;
 };
 
@@ -112,6 +116,14 @@ export const OwnerControlPage: React.FC = () => {
     if (!typed) return;
     setBusy('unlink');
     const result = await unlinkOwnerDevice(typed, target);
+    setNote({ kind: result.ok ? 'ok' : 'bad', text: result.message });
+    setBusy('');
+    load();
+  };
+
+  const releaseHold = async (account: string) => {
+    setBusy('unhold');
+    const result = await releaseHeldAccount(account);
     setNote({ kind: result.ok ? 'ok' : 'bad', text: result.message });
     setBusy('');
     load();
@@ -358,6 +370,58 @@ export const OwnerControlPage: React.FC = () => {
             </button>
           </div>
         </div>
+      </div>
+
+      <div className="rounded-2xl border border-[#DBEDC9] bg-white p-5 shadow-sm">
+        <h2 className="flex items-center gap-2 text-sm font-black text-black">
+          <BellRing size={15} className="text-[#4D8A07]" />
+          Sign-in notices
+        </h2>
+        <p className="mt-1 text-xs leading-relaxed text-slate-600">
+          {status?.telegramReady
+            ? 'Every console sign-in is pushed to your Telegram chat with Let it stand / Hold this account. A hold takes effect within seconds and the account cannot sign back in until you release it here.'
+            : 'Nothing is pushed to Telegram yet. Every sign-in is still written to the audit trail, and the hold switch below works as soon as the bot is wired up: put TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (your numeric chat id) and TELEGRAM_WEBHOOK_SECRET as Pages secrets, then point the bot webhook at /api/telegram/webhook with that same secret header.'}
+        </p>
+
+        {(status?.heldAccounts?.length || 0) > 0 && (
+          <div className="mt-4">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Held out of the system</p>
+            <ul className="mt-2 space-y-1.5">
+              {status!.heldAccounts!.map(held => (
+                <li key={held.account} className="flex items-center justify-between gap-2 text-[11px] text-slate-700">
+                  <span className="truncate">
+                    <span className="font-mono font-bold">{held.account}</span>
+                    {held.role ? ` · ${held.role}` : ''}
+                    {held.heldAt ? ` · held ${new Date(held.heldAt).toLocaleString()}` : ''}
+                  </span>
+                  <button
+                    disabled={busy !== ''}
+                    onClick={() => releaseHold(held.account)}
+                    className="shrink-0 rounded-lg border border-slate-300 px-2.5 py-1 font-bold uppercase tracking-wide text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    {busy === 'unhold' ? 'Working…' : 'release'}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {(status?.signNotices?.length || 0) > 0 && (
+          <div className="mt-4">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Waiting on your tap</p>
+            <ul className="mt-2 space-y-1">
+              {status!.signNotices!.map(notice => (
+                <li key={`${notice.account}-${notice.at}`} className="truncate text-[11px] text-slate-600">
+                  <span className="font-mono font-bold text-slate-800">{notice.account}</span>
+                  {notice.role ? ` · ${notice.role}` : ''}
+                  {notice.deviceId ? ` · ${notice.deviceId}` : ''}
+                  {notice.at ? ` · ${new Date(notice.at).toLocaleString()}` : ''}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
 
       <div className="rounded-2xl border border-[#DBEDC9] bg-[#FBFDF7] p-5">
