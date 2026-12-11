@@ -2504,10 +2504,11 @@ async function requireDownloadGrant(request, url, env) {
   const sessionGate = requireTokenSession(user);
   if (sessionGate) return sessionGate;
 
-  // A signed-in station downloads freely while the system is open. The passphrase is what the owner
-  // charges for carrying data out during a freeze, so it is only asked for once the freeze is on.
+  // Every download costs the passphrase. It used to be free while the system was open, which meant a
+  // station password alone was enough to carry the whole roster and every portrait out of the system —
+  // the freeze was the only thing that made the owner the gate. The 15-minute window below is what keeps
+  // a photo pull from asking 300 times, not a loophole.
   const freezeAtDownload = await readLockdownState(env);
-  if (freezeAtDownload.frozen !== true) return null;
 
   // The grant belongs to the session that earned it, so a download link that escapes the console cannot
   // be replayed by someone who never typed the passphrase.
@@ -2517,7 +2518,9 @@ async function requireDownloadGrant(request, url, env) {
   return jsonReply({
     ok: false,
     error: "DOWNLOAD_KEY_REQUIRED",
-    message: "Enter your owner passphrase to download this file."
+    message: freezeAtDownload.frozen === true
+      ? "The system is locked and every download needs the owner passphrase."
+      : "Enter your owner passphrase to download this file."
   }, 428);
 }
 
@@ -4985,7 +4988,15 @@ export default {
       }
 
       const issued = await mintDownloadGrant(dlUser);
-      await writeAuditLog({ action: "DOWNLOAD_KEY_ISSUED", entityType: "System", entityId: "download", details: `Fifteen minute download window opened for ${dlUser.username || dlUser.email}`, user: dlUser }, ctx);
+      const wantedFor = String(dlBody.for || "unspecified").slice(0, 80);
+      await writeAuditLog({
+        action: "DOWNLOAD_KEY_ISSUED",
+        entityType: "System",
+        entityId: "download",
+        details: `Fifteen minute download window opened for ${dlUser.username || dlUser.email} — ${wantedFor}`,
+        user: dlUser,
+        metadataExtra: { purpose: wantedFor }
+      }, ctx);
       return jsonReply({ ok: true, ...issued }, 200, { "Cache-Control": "no-store" });
     }
 
