@@ -4,7 +4,7 @@ import { Header } from '@/components/Header';
 import { Sidebar } from '@/components/Sidebar';
 import { OwnerGuardRoot } from '@/components/OwnerGate';
 import { UserRole } from '@/types';
-import { getCurrentUser, setCurrentUser, getOrCreateDeviceId, getAuthHeaders } from '@/lib/store';
+import { getCurrentUser, setCurrentUser, getOrCreateDeviceId, getAuthHeaders, msUntilSessionEnd, endExpiredSession } from '@/lib/store';
 import { LockKeyhole, LogOut } from 'lucide-react';
 
 export const AppLayout: React.FC = () => {
@@ -50,6 +50,21 @@ export const AppLayout: React.FC = () => {
       window.removeEventListener('owner_state', onOwnerState);
     };
   }, [user?.email]);
+
+  useEffect(() => {
+    // The owner's window closes after 2 h 50 min. Nothing is fetched here: the browser already knows
+    // when its own signed session stops being honoured, and this only moves the operator back to the
+    // sign-in page at that moment rather than leaving them in a console that can no longer save.
+    const enforceSessionWindow = () => {
+      const remaining = msUntilSessionEnd();
+      if (remaining === null || remaining > 0) return;
+      endExpiredSession();
+      navigate('/login', { replace: true });
+    };
+    enforceSessionWindow();
+    const timer = window.setInterval(enforceSessionWindow, 15000);
+    return () => window.clearInterval(timer);
+  }, [navigate, user?.email]);
 
   useEffect(() => {
     const onResize = () => {

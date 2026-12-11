@@ -4,11 +4,14 @@ import {
   armLockdown,
   askOwnerPassphrase,
   fetchLockdownStatus,
+  linkCurrentDevice,
   registerOwnerPassphrase,
   releaseLockdown,
-  sealLegacyAccounts
+  sealLegacyAccounts,
+  unlinkOwnerDevice
 } from '@/lib/ownerGuard';
 import { getOrCreateDeviceId, getCurrentUser } from '@/lib/store';
+import { DangerZonePanel } from '@/components/DangerZonePanel';
 
 type Status = {
   passphraseSet: boolean;
@@ -18,6 +21,7 @@ type Status = {
   reason?: string;
   enrolledDevice?: string | null;
   enrolledAt?: string | null;
+  linkedDevices?: string[];
   pending?: { expiresAt: number } | null;
 };
 
@@ -50,6 +54,10 @@ export const OwnerControlPage: React.FC = () => {
 
   const phraseRegistered = Boolean(status?.passphraseSet);
   const enrolledHere = Boolean(status?.enrolledDevice) && status?.enrolledDevice === deviceId;
+  const linkedDevices = Array.from(new Set([
+    ...(status?.linkedDevices || []),
+    ...(status?.enrolledDevice ? [status.enrolledDevice] : [])
+  ]));
 
   const savePassphrase = async () => {
     if (passphrase !== confirmPhrase) {
@@ -82,8 +90,34 @@ export const OwnerControlPage: React.FC = () => {
     load();
   };
 
-  const liftLockdown = async () => {
-    setBusy('release');
+  // "Linked with my phone": the switch may be fired from any device the owner has linked with the
+  // passphrase that is already in force, so the system can be shut down from a pocket and not only from
+  // one desk. The primary enrolled terminal is always on the list and cannot be removed from this card.
+  const linkThisDevice = async () => {
+    const typed = await askOwnerPassphrase(
+      'arm',
+      'Link this device to the shutdown switch',
+      'The passphrase proves this is you. A linked device can start a lockdown and lift one.'
+    );
+    if (!typed) return;
+    setBusy('link');
+    const result = await linkCurrentDevice(typed);
+    setNote({ kind: result.ok ? 'ok' : 'bad', text: result.message });
+    setBusy('');
+    load();
+  };
+
+  const unlinkDevice = async (target: string) => {
+    const typed = await askOwnerPassphrase('arm', `Take ${target} off the switch`, 'Removing a device needs the passphrase too.');
+    if (!typed) return;
+    setBusy('unlink');
+    const result = await unlinkOwnerDevice(typed, target);
+    setNote({ kind: result.ok ? 'ok' : 'bad', text: result.message });
+    setBusy('');
+    load();
+  };
+
+  const liftLockdown = async () => {    setBusy('release');
     const result = await releaseLockdown();
     setNote({ kind: result.ok ? 'ok' : 'bad', text: result.message });
     setBusy('');
@@ -166,13 +200,41 @@ export const OwnerControlPage: React.FC = () => {
           <p className="mt-2 text-xs text-slate-600">
             {status?.enrolledDevice
               ? enrolledHere
-                ? 'This is that machine. The shutdown can be armed and confirmed from here.'
-                : 'This machine is not the enrolled one — arming the lockdown from here is refused.'
+                ? 'This machine is on the list. The shutdown can be armed and confirmed from here.'
+                : 'This machine is not on the list — arming the lockdown from here is refused until it is linked.'
               : 'Register the passphrase from the machine that should be allowed to fire the switch.'}
           </p>
           {status?.enrolledAt && (
             <p className="mt-2 text-[11px] text-slate-400">Enrolled {new Date(status.enrolledAt).toLocaleString()}</p>
           )}
+          {linkedDevices.length > 0 && (
+            <ul className="mt-3 space-y-1.5">
+              {linkedDevices.map(device => (
+                <li key={device} className="flex items-center justify-between gap-2 font-mono text-[11px] text-slate-700">
+                  <span className="truncate">
+                    {device}
+                    {device === deviceId ? ' · this machine' : ''}
+                  </span>
+                  {device !== status?.enrolledDevice && (
+                    <button
+                      disabled={busy !== ''}
+                      onClick={() => unlinkDevice(device)}
+                      className="shrink-0 font-sans font-bold text-rose-600 hover:underline disabled:opacity-50"
+                    >
+                      remove
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          <button
+            disabled={busy !== ''}
+            onClick={linkThisDevice}
+            className="mt-3 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-black uppercase tracking-wider text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
+          >
+            {busy === 'link' ? 'Working…' : 'Link this device to the switch'}
+          </button>
         </div>
 
         <div className="rounded-2xl border border-[#DBEDC9] bg-white p-5 shadow-sm">
@@ -308,6 +370,8 @@ export const OwnerControlPage: React.FC = () => {
           as reachable by that route.
         </p>
       </div>
+
+      <DangerZonePanel />
     </div>
   );
 };

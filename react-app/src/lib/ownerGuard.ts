@@ -19,6 +19,9 @@ export type LockdownStatus = {
   reason?: string;
   enrolledDevice?: string | null;
   enrolledAt?: string | null;
+  linkedDevices?: string[];
+  wiped?: boolean;
+  wipeMarker?: { wiped?: boolean; wipedAt?: string; stagedAt?: string; archivePrefix?: string; counts?: Record<string, number>; erased?: Record<string, number | string> } | null;
   pending?: { expiresAt: number } | null;
   error?: string;
   message?: string;
@@ -246,4 +249,70 @@ export async function releaseLockdown(): Promise<{ ok: boolean; message: string 
 export async function sealLegacyAccounts(): Promise<{ ok: boolean; message: string }> {
   const { data } = await postJson('/api/system/lockdown/seal', {});
   return { ok: Boolean(data?.ok), message: data?.message || 'Could not reach the bucket.' };
+}
+
+export async function linkCurrentDevice(passphrase: string): Promise<{ ok: boolean; devices: string[]; message: string }> {
+  const { status, data } = await postJson('/api/system/lockdown/link', { passphrase });
+  if (status === 401) return { ok: false, devices: [], message: 'Sign in as the owner first.' };
+  return { ok: Boolean(data?.ok), devices: (data?.devices || []) as string[], message: data?.message || data?.error || 'The system refused the request.' };
+}
+
+export async function unlinkOwnerDevice(passphrase: string, deviceId: string): Promise<{ ok: boolean; message: string }> {
+  const { data } = await postJson('/api/system/lockdown/unlink', { passphrase, deviceId });
+  return { ok: Boolean(data?.ok), message: data?.message || data?.error || 'The system refused the request.' };
+}
+
+export type WipeResult = {
+  ok: boolean;
+  archived?: boolean;
+  wiped?: boolean;
+  archivePrefix?: string;
+  counts?: Record<string, number>;
+  erased?: Record<string, number | string>;
+  message: string;
+};
+
+/**
+ * The reset switch, in the two halves the edge insists on: archive everything into the bucket first,
+ * then erase. The passphrase is asked for at each half, so a screen left open cannot finish the job.
+ */
+export async function archiveEverything(confirmText: string): Promise<WipeResult> {
+  const passphrase = await askOwnerPassphrase(
+    'setup',
+    'Owner passphrase required',
+    'This is the erase switch. The first step copies every record into your bucket archive; nothing is deleted yet.'
+  );
+  if (!passphrase) return { ok: false, message: 'Cancelled.' };
+  const { data } = await postJson('/api/system/delete-all', { passphrase, confirmText });
+  return {
+    ok: Boolean(data?.ok),
+    archived: Boolean(data?.archived),
+    archivePrefix: data?.archivePrefix,
+    counts: data?.counts,
+    message: data?.message || data?.error || 'The system refused the request.'
+  };
+}
+
+export async function eraseEverything(confirmText: string, archivePrefix: string): Promise<WipeResult> {
+  const passphrase = await askOwnerPassphrase(
+    'setup',
+    'Owner passphrase required',
+    'This deletes every record from the live system. The archive in your bucket stays unless you delete it yourself.'
+  );
+  if (!passphrase) return { ok: false, message: 'Cancelled.' };
+  const { data } = await postJson('/api/system/delete-all', { passphrase, confirmText, wipe: true, archivePrefix });
+  return {
+    ok: Boolean(data?.ok),
+    wiped: Boolean(data?.wiped),
+    archivePrefix: data?.archivePrefix,
+    erased: data?.erased,
+    message: data?.message || data?.error || 'The system refused the request.'
+  };
+}
+
+export async function undoWipe(confirmText: string): Promise<WipeResult> {
+  const passphrase = await askOwnerPassphrase('setup', 'Owner passphrase required', 'Lifts the wipe marker.');
+  if (!passphrase) return { ok: false, message: 'Cancelled.' };
+  const { data } = await postJson('/api/system/delete-all', { passphrase, confirmText, undo: true });
+  return { ok: Boolean(data?.ok), wiped: Boolean(data?.wiped), message: data?.message || 'Could not reach the system.' };
 }

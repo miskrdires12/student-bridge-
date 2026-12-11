@@ -2203,23 +2203,66 @@ export function getAuthHeaders(): Record<string, string> {
   return headers;
 }
 
+/**
+ * The owner's session window: 2 h 50 min, after which the console asks for the email and password
+ * again. The edge enforces this by the signed token it issued — a station cannot stay open by ignoring
+ * it — so what lives here is only the browser noticing at the same moment, so the operator is sent back
+ * to the sign-in page instead of watching every save come back as an error.
+ */
+export const SESSION_WINDOW_MS = (2 * 3600 + 50 * 60) * 1000;
+const SESSION_EXPIRED_FLAG = 'sb_session_expired_notice';
+
+function readSessionExpiryMs(): number | null {
+  try {
+    const token = localStorage.getItem('sb_auth_token') || localStorage.getItem('sb_token');
+    const payloadPart = token ? String(token).split('.')[1] : '';
+    if (payloadPart) {
+      const payload = JSON.parse(atob(payloadPart.replace(/-/g, '+').replace(/_/g, '/')));
+      if (payload.exp) return Number(payload.exp) * 1000;
+    }
+    const loginTime = parseInt(localStorage.getItem('sb_auth_time') || '0', 10);
+    if (loginTime) return loginTime + SESSION_WINDOW_MS;
+  } catch (e) {}
+  return null;
+}
+
+/** Milliseconds left before the sign-in is asked for again; null when nothing is recorded to measure. */
+export function msUntilSessionEnd(): number | null {
+  const endsAt = readSessionExpiryMs();
+  return endsAt === null ? null : endsAt - Date.now();
+}
+
+export function endExpiredSession(): void {
+  try {
+    localStorage.setItem(SESSION_EXPIRED_FLAG, '1');
+  } catch (e) {}
+  setCurrentUser(null);
+}
+
+/** Read once by the sign-in page, so the operator is told why their workspace closed. */
+export function consumeSessionExpiredNotice(): boolean {
+  try {
+    const seen = localStorage.getItem(SESSION_EXPIRED_FLAG) === '1';
+    if (seen) localStorage.removeItem(SESSION_EXPIRED_FLAG);
+    return seen;
+  } catch (e) {
+    return false;
+  }
+}
+
 export function getCurrentUser(): User | null {
   try {
     const saved = localStorage.getItem('sb_auth_user');
     if (!saved) return null;
     const user: User = JSON.parse(saved);
-    const loginTimeStr = localStorage.getItem('sb_auth_time');
-    if (loginTimeStr) {
-      const loginTime = parseInt(loginTimeStr, 10);
-      const twentyFourHoursMs = 24 * 60 * 60 * 1000;
-      // If session expired after 24 hours
-      if (Date.now() - loginTime > twentyFourHoursMs) {
-        localStorage.removeItem('sb_auth_user');
-        localStorage.removeItem('sb_auth_token');
-        localStorage.removeItem('sb_token');
-        localStorage.removeItem('sb_auth_time');
-        return null;
-      }
+    const remaining = msUntilSessionEnd();
+    if (remaining !== null && remaining <= 0) {
+      localStorage.setItem(SESSION_EXPIRED_FLAG, '1');
+      localStorage.removeItem('sb_auth_user');
+      localStorage.removeItem('sb_auth_token');
+      localStorage.removeItem('sb_token');
+      localStorage.removeItem('sb_auth_time');
+      return null;
     }
     return user;
   } catch (e) {}

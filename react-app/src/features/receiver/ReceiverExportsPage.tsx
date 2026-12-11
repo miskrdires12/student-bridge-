@@ -58,7 +58,7 @@ export const ReceiverExportsPage: React.FC = () => {
         if (selectedFormat === 'csv') {
           exportRealCSV();
         } else if (selectedFormat === 'excel') {
-          exportRealExcel();
+          await exportRealExcel();
         } else if (selectedFormat === 'manifest') {
           exportPhotoManifest();
         } else if (selectedFormat === 'zip') {
@@ -108,28 +108,115 @@ export const ReceiverExportsPage: React.FC = () => {
     }
   };
 
-  const exportRealExcel = () => {
+  const exportRealExcel = async () => {
+  if ((await ensureDownloadGrant()) === null) return;
     try {
-      const exportData = students.map(s => {
-        return {
-          'Name': s.fullName,
-          'StudentId': s.studentId,
-          'Sex': s.sex || '',
-          'Grade': s.grade || '',
-          'BloodType': s.bloodType || '',
-          'Phone': exportPhoneValue(s.phone),
-          '@photo': buildExportPhotoPath(s),
-          '@qr': buildExportQrPath(s),
-          'Branch': s.location || '',
-          'School': s.school || '',
-          'Status': s.status || ''
-        };
-      });
+      const stamp = new Date().toISOString().substring(0, 10);
+      const encoded = students.filter(s => getPhotoEncodeClass(s) === 'Encoded');
+      const missing = students.filter(s => getPhotoEncodeClass(s) !== 'Encoded');
 
-      const worksheet = XLSX.utils.json_to_sheet(exportData);
+      const countBy = (key: (s: typeof students[number]) => string) => {
+        const map = new Map<string, number>();
+        students.forEach(s => {
+          const k = key(s) || 'Unassigned';
+          map.set(k, (map.get(k) || 0) + 1);
+        });
+        return Array.from(map.entries())
+          .sort((a, b) => b[1] - a[1])
+          .map(([name, count]) => ({ Grouping: name, Records: count }));
+      };
+
+      const summary = [
+        { Field: 'Generated', Value: new Date().toLocaleString() },
+        { Field: 'System', Value: 'StudentBridge — student-bridge.pages.dev' },
+        { Field: 'Total records', Value: students.length },
+        { Field: 'Photos on file', Value: encoded.length },
+        { Field: 'Photos missing', Value: missing.length },
+        { Field: 'Schools', Value: new Set(students.map(s => s.school || 'Unassigned')).size },
+        { Field: 'Grades', Value: new Set(students.map(s => s.grade || 'Unassigned')).size },
+        { Field: 'Senders', Value: new Set(students.map(s => s.senderName || 'Unknown')).size },
+        { Field: 'Flagged for correction', Value: students.filter(s => s.hasMistake).length }
+      ];
+
+      const directory = students.map(s => ({
+        'Student ID': s.studentId,
+        'Full name': s.fullName || '',
+        'Sex': s.sex || '',
+        'Grade': s.grade || '',
+        'Section': s.section || '',
+        'School': s.school || '',
+        'Branch': s.branch || s.location || '',
+        'Phone': exportPhoneValue(s.phone),
+        'Guardian phone': exportPhoneValue(s.guardianPhone || s.parentPhone),
+        'Blood type': s.bloodType || '',
+        'Roll number': s.rollNumber || '',
+        'Date of birth': s.dateOfBirth || '',
+        'Status': s.status || '',
+        'Bulked': s.bulkedStatus || '',
+        'Card': s.idProductionStatus || '',
+        'Sender': s.senderName || '',
+        'Last activity': s.updatedAt || s.createdAt || '',
+        'Photo': getPhotoEncodeClass(s) === 'Encoded' ? 'On file' : 'Missing',
+        'Photo path': buildExportPhotoPath(s),
+        'QR payload': s.qrCodeData || generateStudentQrToken(s),
+        'Flagged': s.hasMistake ? 'YES' : ''
+      }));
+
+      const activity: Record<string, string | number>[] = [];
+      students.forEach(s => {
+        (s.recordHistory || []).forEach(h => {
+          activity.push({
+            'Date': h.date || '',
+            'Student ID': s.studentId,
+            'Full name': s.fullName || '',
+            'Grade': s.grade || '',
+            'School': s.school || '',
+            'Action': h.action || '',
+            'Operator': h.user || '',
+            'Role': h.role || '',
+            'Notes': h.notes || ''
+          });
+        });
+      });
+      activity.sort((a, b) => String(b['Date']).localeCompare(String(a['Date'])));
+
+      const senderMap = new Map<string, { Sender: string; Records: number; Schools: Set<string>; Last: string }>();
+      students.forEach(s => {
+        const name = s.senderName || 'Unknown';
+        const row = senderMap.get(name) || { Sender: name, Records: 0, Schools: new Set<string>(), Last: '' };
+        row.Records += 1;
+        if (s.school) row.Schools.add(s.school);
+        const seen = String(s.updatedAt || s.createdAt || '');
+        if (seen > row.Last) row.Last = seen;
+        senderMap.set(name, row);
+      });
+      const senders = Array.from(senderMap.values())
+        .sort((a, b) => b.Records - a.Records)
+        .map(r => ({ Sender: r.Sender, Records: r.Records, Schools: Array.from(r.Schools).join(', ') || '', 'Last send': r.Last }));
+
+      const photoRows = [
+        ...encoded.map(s => ({ 'Photo status': 'On file', 'Student ID': s.studentId, 'Full name': s.fullName || '', 'Grade': s.grade || '', 'School': s.school || '', Path: buildExportPhotoPath(s) })),
+        ...missing.map(s => ({ 'Photo status': 'Missing', 'Student ID': s.studentId, 'Full name': s.fullName || '', 'Grade': s.grade || '', 'School': s.school || '', Path: '' }))
+      ];
+
+      const sheetDefs = [
+        { name: 'Summary', rows: summary, widths: [{ wch: 24 }, { wch: 44 }] },
+        { name: 'Students', rows: directory, widths: Object.keys(directory[0] || { 'Student ID': 1, 'Full name': 1 }).map(k => ({ wch: Math.min(34, Math.max(12, k.length + 3)) })) },
+        { name: 'Activity', rows: activity.length ? activity : [{ 'Date': '', 'Student ID': '', 'Full name': '', 'Grade': '', 'School': '', Action: '', Operator: '', Role: '', Notes: 'No activity recorded' }], widths: [{ wch: 22 }, { wch: 16 }, { wch: 26 }, { wch: 12 }, { wch: 24 }, { wch: 18 }, { wch: 20 }, { wch: 12 }, { wch: 40 }] },
+        { name: 'Senders', rows: senders, widths: [{ wch: 26 }, { wch: 12 }, { wch: 40 }, { wch: 24 }] },
+        { name: 'By school', rows: countBy(s => s.school || ''), widths: [{ wch: 32 }, { wch: 12 }] },
+        { name: 'By grade', rows: countBy(s => s.grade || ''), widths: [{ wch: 20 }, { wch: 12 }] },
+        { name: 'Photos', rows: photoRows, widths: [{ wch: 14 }, { wch: 16 }, { wch: 26 }, { wch: 12 }, { wch: 24 }, { wch: 46 }] }
+      ];
+
       const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, 'Students');
-      XLSX.writeFile(workbook, `StudentBridge_Master_${new Date().toISOString().substring(0, 10)}.xlsx`);
+      sheetDefs.forEach(def => {
+        const ws = XLSX.utils.json_to_sheet(def.rows.length ? def.rows : [{ Result: 'None' }]);
+        if (def.widths) ws['!cols'] = def.widths;
+        ws['!freeze'] = { xSplit: 0, ySplit: 1 };
+        XLSX.utils.book_append_sheet(workbook, ws, def.name);
+      });
+      XLSX.writeFile(workbook, `StudentBridge_Full_Export_${stamp}.xlsx`);
     } catch (e) {
       console.error(e);
     }

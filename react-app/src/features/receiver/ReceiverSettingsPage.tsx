@@ -8,6 +8,7 @@ import {
 import { getCurrentUser, setCurrentUser, getOrCreateDeviceId, getAuthHeaders } from '@/lib/store';
 import { getAppSettings, updateAppSettings, resetAppSettings, AppSettings } from '@/lib/settingsStore';
 import { PageShell, PageHero, FactGrid, FactCard, ToolbarButton } from '@/components/ui/PageKit';
+import { DangerZonePanel } from '@/components/DangerZonePanel';
 
 const DEFAULT_PHOTO_PATH_TEMPLATE = '{grade}/{name}.jpg';
 const PATH_TOKEN_RE = /\{(?:grade|name|id)\}/i;
@@ -536,6 +537,8 @@ export const ReceiverSettingsPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      <DangerZonePanel />
     </PageShell>
   );
 };

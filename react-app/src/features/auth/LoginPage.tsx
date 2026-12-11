@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
-  User, KeyRound, AlertCircle, ShieldCheck, ArrowRight, Eye, EyeOff
+  User, KeyRound, AlertCircle, ShieldCheck, ArrowRight, Eye, EyeOff, Clock
 } from 'lucide-react';
 import {
   getUsers, setCurrentUser, getOrCreateDeviceId,
-  setUserHardwareLock, checkDeviceLock
+  setUserHardwareLock, checkDeviceLock, consumeSessionExpiredNotice
 } from '@/lib/store';
 import { User as UserType } from '@/types';
 
@@ -20,7 +20,12 @@ export const LoginPage: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
+
   const deviceId = getOrCreateDeviceId();
+
+  // Read once, on the page it sends them to: the workspace did not lose the operator, its window closed.
+  const [sessionClosed] = useState(() => consumeSessionExpiredNotice());
+
   const allUsers = getUsers();
 
   const handleLogin = async (e?: React.FormEvent) => {
@@ -215,6 +220,15 @@ export const LoginPage: React.FC = () => {
             Enter your authorized account email and password
           </p>
         </div>
+
+        {sessionClosed && !error && (
+          <div className="mb-4 p-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-600 text-xs flex items-start gap-2">
+            <Clock className="w-4 h-4 shrink-0 mt-0.5 text-slate-400" />
+            <span className="leading-relaxed font-medium">
+              The session window of 2 hours 50 minutes closed. Sign in again to reopen this terminal.
+            </span>
+          </div>
+        )}
 
         {error && (
           <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-start gap-2">

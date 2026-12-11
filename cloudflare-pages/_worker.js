@@ -501,6 +501,11 @@ function d1Ready(env) {
 
 function d1Value(col, raw, fallbackId) {
   if (col === "studentId") return fallbackId;
+  // A record that arrives without its own id used to be stored with an empty one, and the backup
+  // database refuses a row with no id outright — which is how the mirror fell behind without anyone
+  // seeing it. Derive one from the student handle instead: deterministic, so a re-send of the same
+  // student updates the same row in both stores rather than minting a fresh key each time.
+  if (col === "id" && (raw === undefined || raw === null || raw === "")) return `sbx-${fallbackId}`;
   // These two are NOT NULL in the schema, so an absent flag must mean false rather than an empty cell.
   if (D1_BOOL_COLS.has(col)) return (raw === true || raw === 1 || raw === "true" || raw === "1") ? 1 : 0;
   if (raw === undefined || raw === null || raw === "") return null;
@@ -1366,6 +1371,10 @@ async function readSenderDayRowsFromD1(env, fromDay, toDay) {
 
 const RELAY_BASE_URL = "https://sb-relay.colldwater340.workers.dev";
 const RELAY_TICKET_TTL_SECONDS = 12 * 3600;
+// 2 h 50 min. A console left signed in on a shared gate terminal is a door nobody is watching, so the
+// edge stops accepting the session on its own and the human has to type the email and password again.
+// The client reads the same number only to send the operator back to the sign-in page politely.
+const SESSION_TTL_SECONDS = 2 * 3600 + 50 * 60;
 // Long enough to deliver a frame, short enough that a hub which has stopped answering cannot add
 // seconds to a response the operator is already waiting on.
 const RELAY_POST_WAIT_MS = 1500;
@@ -1461,7 +1470,7 @@ function base64UrlDecode(base64url) {
   return bytes;
 }
 
-async function signJwtToken(payload, expiresInSeconds = 86400) {
+async function signJwtToken(payload, expiresInSeconds = SESSION_TTL_SECONDS) {
   const enc = new TextEncoder();
   const header = { alg: "HS256", typ: "JWT" };
   const exp = Math.floor(Date.now() / 1000) + expiresInSeconds;
@@ -1517,6 +1526,14 @@ async function verifyJwtToken(token) {
 
     // Verify expiration
     if (payload.exp && payload.exp < Math.floor(Date.now() / 1000)) {
+      return null;
+    }
+
+    // Sessions minted before the re-ask window existed were signed for a day. They are refused rather
+    // than honoured, so the window applies to the terminals already open instead of only to the next
+    // sign-in. Tickets carry a purpose and have their own, shorter lifetimes.
+    if (!payload.purpose && payload.exp && payload.iat &&
+        payload.exp - payload.iat > SESSION_TTL_SECONDS + 120) {
       return null;
     }
 
@@ -1863,12 +1880,33 @@ const OWNER_CONTROL_KEYS = {
   device: "enrolled_device",
   state: "lockdown",
   throttle: "phrase_throttle",
-  owners: "owner_accounts"
+  owners: "owner_accounts",
+  wipe: "delete_all"
 };
 // The fallback list, used only until the row store is written: the owner address the console was
 // built around, plus the account that address is actually signed in as on the owner's workstation.
 const DEFAULT_OWNER_ACCOUNTS = ["miskrdires1@gmail.com", "miskrdires11@gmail.com"];
 const FREEZE_CHALLENGE_TTL_MS = 60000;
+
+// Whether the owner has wiped the system. Every read path that could still answer from a copy made
+// before the wipe consults this, because a deleted record that survives inside a bundle snapshot, an
+// isolate cache or the backup database was not deleted. Cached per isolate for twenty seconds: it is a
+// single row, and the wipe is a once-in-a-lifetime event whose cost is one read.
+let wipeMarkerState = { checkedAt: 0, wiped: false, marker: null };
+
+async function systemIsWiped(env, force = false) {
+  if (!force && Date.now() - wipeMarkerState.checkedAt < 20000) return wipeMarkerState.wiped;
+  wipeMarkerState = { checkedAt: Date.now(), wiped: false, marker: null };
+  try {
+    const marker = await readOwnerControl(env, OWNER_CONTROL_KEYS.wipe);
+    if (marker && marker.wiped === true) wipeMarkerState = { checkedAt: Date.now(), wiped: true, marker };
+  } catch (wipeReadErr) {
+    // Unreadable is treated as not wiped: refusing every read because one row would not answer is an
+    // outage, and the rows themselves are gone or they are not.
+    console.warn("wipe marker read note:", wipeReadErr && wipeReadErr.message);
+  }
+  return wipeMarkerState.wiped;
+}
 // The highest count the Workers runtime accepts for PBKDF2; anything above it throws at derive time.
 const PBKDF2_ITERATIONS = 100000;
 const PHRASE_MAX_ATTEMPTS = 6;
@@ -1995,13 +2033,16 @@ function enrolledDeviceFor(user, request) {
 }
 
 function deviceMatchesEnrollment(enrolled, user, request) {
-  if (!enrolled || !enrolled.deviceId) return { ok: false, reason: "NO_DEVICE_ENROLLED" };
+  if (!enrolled || (!enrolled.deviceId && !(Array.isArray(enrolled.devices) && enrolled.devices.length))) {
+    return { ok: false, reason: "NO_DEVICE_ENROLLED" };
+  }
   const { fromHeader, fromSession } = enrolledDeviceFor(user, request);
-  const target = String(enrolled.deviceId);
-  // The signed session has to name the machine, because a header is free to invent; the header is
-  // accepted only when it agrees with that session.
-  const ok = Boolean(fromSession) && fromSession === target && (!fromHeader || fromHeader === target);
-  return { ok, reason: ok ? "" : "DEVICE_NOT_ENROLLED", enrolled: target, saw: fromSession || fromHeader };
+  // The primary machine plus any device the owner has linked since (their phone above all) may fire the
+  // switch. A header alone never matches: only the signed session names the machine making the call.
+  const allowed = [enrolled.deviceId, ...(Array.isArray(enrolled.devices) ? enrolled.devices.map(d => (d && d.deviceId) || d) : [])]
+    .map(d => String(d || "")).filter(Boolean);
+  const ok = Boolean(fromSession) && allowed.includes(fromSession) && (!fromHeader || allowed.includes(fromHeader));
+  return { ok, reason: ok ? "" : "DEVICE_NOT_ENROLLED", enrolled: allowed.join(", "), saw: fromSession || fromHeader };
 }
 
 function constantTimeCompare(a, b) {
@@ -2057,32 +2098,26 @@ async function verifyOwnerPassphraseAttempt(env, phrase) {
   };
 }
 
-// Which writes the freeze stops. Attendance heartbeats are left alone so the console can still see
-// which gates are awake during a lockdown, and /api/auth stays open because a lockdown nobody can
-// sign into could never be lifted.
-const FROZEN_WRITE_PREFIXES = [
-  "/api/students",
-  "/api/upload",
-  "/api/sync/events",
-  "/api/photos",
-  "/api/tasks",
-  "/api/users",
-  "/api/devices",
-  "/api/settings",
-  "/api/admin",
-  "/api/schools",
-  "/api/integration",
-  "/api/audit-logs"
+// What a freeze leaves open. This is deliberately an allow-list rather than a block-list: while the
+// system is shut down every write is refused, including the owner's own — a switch that still let the
+// super admin edit, provision and delete would not be the "stuck everything" it is meant to be. Only
+// four things are kept reachable, because without them the freeze is dangerous rather than safe:
+// the lockdown routes (a shutdown nobody can lift is not a shutdown, it is an outage), sign-in (the
+// owner has to reach the console to lift it), the heartbeat and delivery acknowledgements of records
+// the edge already accepted (these are what keep the two sides of the gate agreeing while nothing new
+// arrives), and the passphrase exchange that buys a download window during the freeze.
+const FROZEN_OPEN_PREFIXES = [
+  "/api/system/lockdown",
+  "/api/auth/login",
+  "/api/attendance/heartbeat",
+  "/api/students/delivery",
+  "/api/owner/download-key",
+  "/api/relay/"
 ];
-const FROZEN_WRITE_EXEMPT = ["/api/students/delivery"];
 
 function isFrozenWrite(pathname, method) {
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return false;
-  if (pathname.startsWith("/api/system/lockdown")) return false;
-  if (pathname.startsWith("/api/auth")) return false;
-  if (pathname === "/api/attendance/heartbeat") return false;
-  if (FROZEN_WRITE_EXEMPT.some(p => pathname === p || pathname.startsWith(p + "/"))) return false;
-  return FROZEN_WRITE_PREFIXES.some(p => pathname === p || pathname.startsWith(p + "/"));
+  return !FROZEN_OPEN_PREFIXES.some(p => pathname === p || pathname.startsWith(p + "/"));
 }
 
 function lockdownBlockReply(state) {
@@ -3431,7 +3466,11 @@ let lastAllFetchTime = 0;
 
 async function ensureLocalFallbackLoaded(env, originUrl) {
   if (!cachedStudents) {
-    try {
+    if (await systemIsWiped(env)) {
+      // The roster inside the bundle is a snapshot taken before the wipe. Handing it out afterwards
+      // would put records the owner deleted back on every screen.
+      cachedStudents = [];
+    } else try {
       const sReq = new Request(new URL("/data/students.json", originUrl));
       const sRes = await env.ASSETS.fetch(sReq);
       if (sRes.ok) cachedStudents = await sRes.json();
@@ -4364,6 +4403,10 @@ export default {
     // this Worker, so no browser needs this path. Left public, each file is the whole system handed to
     // anyone who guesses the URL.
     if (url.pathname === "/data" || url.pathname.startsWith("/data/")) {
+      if (await systemIsWiped(env)) {
+        return new Response("[]", { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
+      }
+
       const dataCaller = await authenticateRequest(request);
       if (!dataCaller || dataCaller.authLevel !== "token") return new Response(null, { status: 404 });
       // The account file is the one asset a browser never asks for: the console keeps its operators in
@@ -4414,6 +4457,7 @@ export default {
         ownerAccess: statusOwner,
         reason: statusState.frozen === true ? String(statusState.reason || "") : "",
         passphraseSet: Boolean(statusSecret && statusSecret.digest),
+        wiped: await systemIsWiped(env),
         checkedAt: new Date().toISOString()
       }, 200, { "Cache-Control": "no-store" });
     }
@@ -4435,7 +4479,10 @@ export default {
         reason: state.reason || "",
         pending: state.pending ? { expiresAt: state.pending.expiresAt, issuedTo: state.pending.issuedTo } : null,
         enrolledDevice: enrolled ? enrolled.deviceId : null,
-        enrolledAt: enrolled ? enrolled.enrolledAt : null
+        enrolledAt: enrolled ? enrolled.enrolledAt : null,
+        linkedDevices: enrolled ? [enrolled.deviceId, ...(Array.isArray(enrolled.devices) ? enrolled.devices.map(d => (d && d.deviceId) || d) : [])].map(String).filter(Boolean) : [],
+        wiped: await systemIsWiped(env),
+        wipeMarker: (await readOwnerControl(env, OWNER_CONTROL_KEYS.wipe)) || null
       }, 200, { "Cache-Control": "no-store" });
     }
 
@@ -4495,6 +4542,67 @@ export default {
       }
     }
 
+    // The shutdown switch belongs in the owner's pocket, not only on one PC. Linking a device (their
+    // phone above all) needs the passphrase that is already in force, so a stolen console session cannot
+    // enrol a machine it controls; the device it enrols is the one its own signed session names.
+    if (url.pathname === "/api/system/lockdown/link" && request.method === "POST") {
+      const linkUser = await authenticateRequest(request);
+      const linkGate = requireTokenSession(linkUser, ["SUPER_ADMIN"]);
+      if (linkGate) return linkGate;
+
+      const linkBody = await parseRequestBody(request);
+      const proved = await verifyOwnerPassphraseAttempt(env, String(linkBody.passphrase || ""));
+      if (!proved.ok) {
+        await writeAuditLog({ action: "OWNER_DEVICE_LINK_REFUSED", entityType: "System", entityId: "lockdown", details: `Device link refused: ${proved.reason}`, user: linkUser }, ctx);
+        return jsonReply({ ok: false, error: proved.reason, message: proved.message }, 403, { "Cache-Control": "no-store" });
+      }
+
+      const device = String(linkUser.deviceId || "").trim();
+      if (!device || device.length < 4) {
+        return jsonReply({ ok: false, error: "DEVICE_UNNAMED", message: "This browser has not registered a terminal id, so there is nothing to link. Sign in here first." }, 400, { "Cache-Control": "no-store" });
+      }
+
+      const enrolled = (await readOwnerControl(env, OWNER_CONTROL_KEYS.device)) || { deviceId: device, enrolledAt: new Date().toISOString(), devices: [] };
+      const linked = [enrolled.deviceId, ...(Array.isArray(enrolled.devices) ? enrolled.devices.map(d => (d && d.deviceId) || d) : [])]
+        .map(d => String(d || "")).filter(Boolean);
+      if (!linked.includes(device)) {
+        // Five is plenty for one person's laptop, desktop and phone, and it keeps a leaked passphrase from
+        // building a list of machines that can all pull the switch.
+        if (linked.length >= 5) {
+          return jsonReply({ ok: false, error: "DEVICE_LIMIT", message: "Five devices are already linked. Remove one before adding this one." }, 409, { "Cache-Control": "no-store" });
+        }
+        linked.push(device);
+      }
+      await writeOwnerControl(env, OWNER_CONTROL_KEYS.device, {
+        deviceId: enrolled.deviceId || device,
+        enrolledAt: enrolled.enrolledAt || new Date().toISOString(),
+        devices: linked.slice(1).map(d => ({ deviceId: d, linkedAt: new Date().toISOString() })),
+        linkedAt: new Date().toISOString()
+      });
+      await writeAuditLog({ action: "OWNER_DEVICE_LINKED", entityType: "System", entityId: "lockdown", details: `Shutdown control linked to terminal ${device}`, user: linkUser, metadataExtra: { device } }, ctx);
+      return jsonReply({ ok: true, device, devices: linked, message: "This device can now shut the system down and bring it back." }, 200, { "Cache-Control": "no-store" });
+    }
+
+    if (url.pathname === "/api/system/lockdown/unlink" && request.method === "POST") {
+      const unlinkUser = await authenticateRequest(request);
+      const unlinkGate = requireTokenSession(unlinkUser, ["SUPER_ADMIN"]);
+      if (unlinkGate) return unlinkGate;
+
+      const unlinkBody = await parseRequestBody(request);
+      const unlinkProved = await verifyOwnerPassphraseAttempt(env, String(unlinkBody.passphrase || ""));
+      if (!unlinkProved.ok) {
+        return jsonReply({ ok: false, error: unlinkProved.reason, message: unlinkProved.message }, 403, { "Cache-Control": "no-store" });
+      }
+      const target = String(unlinkBody.deviceId || "").trim();
+      const current = await readOwnerControl(env, OWNER_CONTROL_KEYS.device);
+      if (!current || !target) return jsonReply({ ok: false, error: "NOTHING_TO_REMOVE", message: "Name the terminal to unlink." }, 400, { "Cache-Control": "no-store" });
+      const keep = (Array.isArray(current.devices) ? current.devices.map(d => (d && d.deviceId) || d) : []).map(String).filter(d => d && d !== target);
+      const nextPrimary = String(current.deviceId || "") === target ? (keep.shift() || "") : String(current.deviceId || "");
+      await writeOwnerControl(env, OWNER_CONTROL_KEYS.device, { deviceId: nextPrimary, enrolledAt: current.enrolledAt || new Date().toISOString(), devices: keep.map(d => ({ deviceId: d })) });
+      await writeAuditLog({ action: "OWNER_DEVICE_UNLINKED", entityType: "System", entityId: "lockdown", details: `Shutdown control removed from terminal ${target}`, user: unlinkUser, metadataExtra: { device: target } }, ctx);
+      return jsonReply({ ok: true, devices: [nextPrimary, ...keep].filter(Boolean), message: "That device can no longer fire the switch." }, 200, { "Cache-Control": "no-store" });
+    }
+
     if (url.pathname === "/api/owner/download-key" && request.method === "POST") {
       const dlUser = await authenticateRequest(request);
       const dlGate = requireTokenSession(dlUser);
@@ -4527,6 +4635,174 @@ export default {
       }
       await writeAuditLog({ action: "LEGACY_ACCOUNTS_SEALED", entityType: "System", entityId: "provisioned_users", details: `Public accounts object overwritten by ${sealUser.username || sealUser.email}`, user: sealUser }, ctx);
       return jsonReply({ ok: Boolean(sealed), sealed: Boolean(sealed), message: sealed ? "The public accounts file is emptied." : "Could not reach the bucket. Try again." }, sealed ? 200 : 502, { "Cache-Control": "no-store" });
+    }
+
+    // ---------------------------------------------------------------------------
+    // THE OWNER'S RESET SWITCH. Two calls, never one: the first archives every record into the bucket
+    // under a timestamped prefix, the second erases. Nothing is deleted while the archive is unproven,
+    // because a wipe that cannot be undone is an outage rather than a feature. Photo bytes stay in the
+    // bucket — the archive manifest names the key each one belongs to — so a wipe never throws away
+    // images that would cost days at the gate to recapture.
+    // ---------------------------------------------------------------------------
+    if (url.pathname === "/api/system/delete-all" && request.method === "POST") {
+      const wipeUser = await authenticateRequest(request);
+      // Any signed-in station may present this switch, because the credential that actually opens it is the
+      // owner passphrase, not the role in the session. A receiver terminal holding the phrase is the owner
+      // standing at a receiver terminal — and the phrase is throttled to six guesses before it rests.
+      const wipeGate = requireTokenSession(wipeUser);
+      if (wipeGate) return wipeGate;
+
+      const wipeBody = await parseRequestBody(request);
+      const wipeProved = await verifyOwnerPassphraseAttempt(env, String(wipeBody.passphrase || ""));
+      if (!wipeProved.ok) {
+        await writeAuditLog({ action: "OWNER_DELETE_ALL_REFUSED", entityType: "System", entityId: "delete_all", details: `Wipe refused (${wipeProved.reason})`, user: wipeUser }, ctx);
+        return jsonReply({ ok: false, error: wipeProved.reason, message: wipeProved.message }, 403, { "Cache-Control": "no-store" });
+      }
+      if (String(wipeBody.confirmText || "").trim().toUpperCase() !== "DELETE ALL") {
+        return jsonReply({ ok: false, error: "CONFIRMATION_REQUIRED", message: "Type DELETE ALL exactly. A click alone cannot erase the system." }, 400, { "Cache-Control": "no-store" });
+      }
+
+      // Lifting a wipe clears the marker only. Whatever the row store still holds becomes readable
+      // again, which is what makes the switch safe to test and impossible to fire by accident.
+      if (wipeBody.undo === true) {
+        await clearOwnerControl(env, OWNER_CONTROL_KEYS.wipe);
+        await systemIsWiped(env, true);
+        edgeDeletedStudents.clear();
+        edgeHiddenStudents.clear();
+        await writeAuditLog({ action: "OWNER_DELETE_ALL_UNDONE", entityType: "System", entityId: "delete_all", details: "Wipe marker lifted; the row store is readable again.", user: wipeUser }, ctx);
+        return jsonReply({ ok: true, wiped: false, message: "The wipe marker is cleared. Anything still in the row store is visible again." }, 200, { "Cache-Control": "no-store" });
+      }
+
+      const dumpTable = async (table) => {
+        const stampParts = [];
+        let offset = 0;
+        let part = 0;
+        let total = 0;
+        for (;;) {
+          const pageRes = await env.SB_D1.prepare(`SELECT * FROM ${table} ORDER BY rowid LIMIT 400 OFFSET ${offset}`).all();
+          const rows = (pageRes && pageRes.results) || [];
+          if (!rows.length) break;
+          const key = `${wipeArchivePrefix}${table}-${String(part).padStart(3, "0")}.json`;
+          const put = await uploadToR2Bucket(key, new TextEncoder().encode(JSON.stringify(rows)), "application/json");
+          if (!put) return { error: key, partial: stampParts };
+          stampParts.push({ key, rows: rows.length });
+          total += rows.length;
+          part += 1;
+          offset += rows.length;
+          if (rows.length < 400) break;
+        }
+        return { parts: stampParts, total };
+      };
+
+      const wipeArchivePrefix = String(wipeBody.archivePrefix || "").startsWith("archive/")
+        ? String(wipeBody.archivePrefix)
+        : `archive/${new Date().toISOString().replace(/[:.]/g, "-")}/`;
+
+      if (wipeBody.wipe === true) {
+        const manifestRes = await getFromR2Bucket(`${wipeArchivePrefix}manifest.json`);
+        if (!manifestRes || !manifestRes.bytes) {
+          return jsonReply({
+            ok: false,
+            error: "ARCHIVE_MISSING",
+            message: "Nothing was deleted. The archive for that reference is not in the bucket, so there would be no way back.",
+            archivePrefix: wipeArchivePrefix
+          }, 409, { "Cache-Control": "no-store" });
+        }
+
+        const erased = { students: 0, events: 0, repair: 0, mirror: "not_reached" };
+        try {
+          const counts = await env.SB_D1.batch([
+            env.SB_D1.prepare("SELECT COUNT(*) AS n FROM students"),
+            env.SB_D1.prepare("SELECT COUNT(*) AS n FROM attendance_events")
+          ]);
+          erased.students = Number(((counts[0] && counts[0].results && counts[0].results[0]) || {}).n || 0);
+          erased.events = Number(((counts[1] && counts[1].results && counts[1].results[0]) || {}).n || 0);
+
+          await env.SB_D1.batch([
+            env.SB_D1.prepare("DELETE FROM students"),
+            env.SB_D1.prepare("DELETE FROM attendance_events"),
+            env.SB_D1.prepare("DELETE FROM mirror_repair")
+          ]);
+          erased.repair = 0;
+
+          // The backup database has to agree that it is empty, or the first read that falls through to it
+          // resurrects the records the owner just erased.
+          const mirrorDel = await fetch(`${SUPABASE_URL}/rest/v1/students?studentId=not.null`, {
+            method: "DELETE",
+            headers: {
+              "apikey": SUPABASE_KEY,
+              "Authorization": `Bearer ${SUPABASE_KEY}`,
+              "Prefer": "return=minimal",
+              "Content-Profile": "cloudflare"
+            }
+          });
+          erased.mirror = mirrorDel.ok ? "cleared" : `failed_${mirrorDel.status}`;
+
+          await uploadToR2Bucket("records/live_registry.json", new TextEncoder().encode("[]"), "application/json");
+        } catch (wipeErr) {
+          await writeAuditLog({ action: "OWNER_DELETE_ALL_FAILED", entityType: "System", entityId: "delete_all", details: `Wipe stopped: ${String((wipeErr && wipeErr.message) || wipeErr)}`, user: wipeUser }, ctx);
+          return jsonReply({ ok: false, error: "WIPE_INCOMPLETE", message: `The erase stopped part way: ${String((wipeErr && wipeErr.message) || wipeErr)}. Nothing was archived twice, so run it again.`, erased }, 500, { "Cache-Control": "no-store" });
+        }
+
+        if (erased.mirror === "not_reached") {
+          return jsonReply({ ok: false, error: "MIRROR_NOT_CLEARED", message: "The row store is empty but the backup database refused to clear. Run the erase again.", erased }, 502, { "Cache-Control": "no-store" });
+        }
+
+        await writeOwnerControl(env, OWNER_CONTROL_KEYS.wipe, {
+          wiped: true,
+          wipedAt: new Date().toISOString(),
+          archivePrefix: wipeArchivePrefix,
+          erased,
+          actor: wipeUser.username || wipeUser.email || "owner"
+        });
+        await systemIsWiped(env, true);
+        cachedStudents = null;
+        await ensureLocalFallbackLoaded(env, request.url).catch(() => {});
+        edgeDeletedStudents.clear();
+        edgeHiddenStudents.clear();
+        if (typeof studentsCache !== "undefined" && studentsCache) studentsCache.clear?.();
+        await writeAuditLog({ action: "OWNER_DELETE_ALL", entityType: "System", entityId: "delete_all", details: `System wiped by owner: ${erased.students} records and ${erased.events} events erased, archived under ${wipeArchivePrefix}`, user: wipeUser, metadataExtra: { archivePrefix: wipeArchivePrefix, erased } }, ctx);
+        return jsonReply({
+          ok: true,
+          wiped: true,
+          archivePrefix: wipeArchivePrefix,
+          erased,
+          message: "Every record is erased. The archive and the photo files stay in the bucket until you ask otherwise."
+        }, 200, { "Cache-Control": "no-store" });
+      }
+
+      const studentsDump = await dumpTable("students");
+      const eventsDump = studentsDump.error ? studentsDump : await dumpTable("attendance_events");
+      const usersDump = studentsDump.error || eventsDump.error ? { parts: [], total: 0 } : await dumpTable("users");
+      const failed = studentsDump.error || eventsDump.error || usersDump.error;
+      if (failed) {
+        await writeAuditLog({ action: "OWNER_DELETE_ALL_ARCHIVE_FAILED", entityType: "System", entityId: "delete_all", details: `Archive part refused by the bucket: ${failed}`, user: wipeUser }, ctx);
+        return jsonReply({ ok: false, error: "ARCHIVE_FAILED", message: "The bucket refused part of the archive, so nothing was deleted. Try again.", failedKey: failed }, 502, { "Cache-Control": "no-store" });
+      }
+
+      const manifest = {
+        archivedAt: new Date().toISOString(),
+        archivedBy: wipeUser.username || wipeUser.email || "owner",
+        archivePrefix: wipeArchivePrefix,
+        counts: { students: studentsDump.total, events: eventsDump.total, users: usersDump.total },
+        parts: [...studentsDump.parts, ...eventsDump.parts, ...usersDump.parts],
+        photos: "Photo files were left in the bucket. Each one is named by the archived records: photoPath, thumbnailPath, previewPath, originalPhotoPath and storageKey.",
+        restore: "Restore by reading these parts back into D1 and the backup database, then clearing the delete_all owner-control marker."
+      };
+      const manifestPut = await uploadToR2Bucket(`${wipeArchivePrefix}manifest.json`, new TextEncoder().encode(JSON.stringify(manifest, null, 2)), "application/json");
+      if (!manifestPut) {
+        return jsonReply({ ok: false, error: "ARCHIVE_FAILED", message: "The archive manifest would not write, so nothing was deleted.", archivePrefix: wipeArchivePrefix }, 502, { "Cache-Control": "no-store" });
+      }
+      await writeOwnerControl(env, OWNER_CONTROL_KEYS.wipe, { wiped: false, stagedAt: new Date().toISOString(), archivePrefix: wipeArchivePrefix, counts: manifest.counts });
+      await writeAuditLog({ action: "OWNER_DELETE_ALL_ARCHIVED", entityType: "System", entityId: "delete_all", details: `${studentsDump.total} records and ${eventsDump.total} events archived under ${wipeArchivePrefix}`, user: wipeUser, metadataExtra: { archivePrefix: wipeArchivePrefix, counts: manifest.counts } }, ctx);
+
+      return jsonReply({
+        ok: true,
+        archived: true,
+        archivePrefix: wipeArchivePrefix,
+        counts: manifest.counts,
+        message: "Everything is archived in the bucket. Send the erase now to delete it from the live system."
+      }, 200, { "Cache-Control": "no-store" });
     }
 
     if (url.pathname === "/api/system/lockdown/arm" && request.method === "POST") {
@@ -8661,7 +8937,7 @@ export default {
 
         const resolvedBranch = (user.school || '').toLowerCase().includes('sena yerosen') ? 'Adama' : (user.branch || 'Addis Ababa');
 
-        // Cryptographically sign enterprise JWT session token (valid 24 hours)
+        // Cryptographically sign the session token (valid 2 h 50 min — see SESSION_TTL_SECONDS)
         const sessionPayload = {
           sub: user.id || ("usr-" + user.username),
           username: user.username,
@@ -8670,9 +8946,9 @@ export default {
           branch: resolvedBranch,
           deviceId: clientHwId
         };
-        const token = await signJwtToken(sessionPayload, 86400);
+        const token = await signJwtToken(sessionPayload, SESSION_TTL_SECONDS);
 
-        const cookieHeader = `sb_token=${encodeURIComponent(token)}; Path=/; Max-Age=86400; SameSite=Lax; HttpOnly; Secure`;
+        const cookieHeader = `sb_token=${encodeURIComponent(token)}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; SameSite=Lax; HttpOnly; Secure`;
 
         return new Response(JSON.stringify({
           success: true,
@@ -8930,13 +9206,27 @@ export default {
           const isSena = (body.school || "").toLowerCase().includes("sena yerosen");
           const assignedBranch = isSena ? "Adama" : (body.branch || "Addis Ababa");
 
+          // A record that arrives without a role keeps the role the store already holds. Editing an
+          // operator's campus used to rewrite the account from a form that did not carry the role field,
+          // which quietly demoted the desk it was editing.
+          const knownRoles = ["SENDER", "RECEIVER", "ADMIN", "SUPER_ADMIN"];
+          const incomingRole = String(body.role || "").trim().toUpperCase();
+          const storedRole = idx !== -1 ? String(r2Users[idx].role || "").trim().toUpperCase() : "";
+          let assignedRole = knownRoles.includes(incomingRole) ? incomingRole
+            : knownRoles.includes(storedRole) ? storedRole : "SENDER";
+          if (assignedRole === "SUPER_ADMIN") {
+            const ownerList = await readOwnerAccounts(env);
+            const handle = (emailLower || usernameLower || "").split("@")[0];
+            if (!ownerList.has(emailLower || usernameLower) && !ownerList.has(handle)) assignedRole = "ADMIN";
+          }
+
           const userObj = {
             id: userId,
             username: body.username || (emailLower.split("@")[0] || "user"),
             email: body.email || (usernameLower ? `${usernameLower}@gmail.com` : ""),
             password: body.password || "12345678",
             passwordHash: "$2a$10$dHk02jC68cGDIl6bZh3b..fw9J3Qnipf/hA./8KqMD8mcO.SEjxtq",
-            role: body.role || "SENDER",
+            role: assignedRole,
             boundDeviceId: body.boundDeviceId !== undefined ? body.boundDeviceId : null,
             boundDeviceInfo: body.boundDeviceInfo || null,
             school: body.school || (isSena ? "Sena Yerosen" : "YMS 1"),
