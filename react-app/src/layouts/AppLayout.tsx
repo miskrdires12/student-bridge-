@@ -5,7 +5,7 @@ import { Sidebar } from '@/components/Sidebar';
 import { OwnerGuardRoot } from '@/components/OwnerGate';
 import { UserRole } from '@/types';
 import { getCurrentUser, setCurrentUser, getOrCreateDeviceId, getAuthHeaders } from '@/lib/store';
-import { LockKeyhole, LoaderCircle, LogOut, ShieldAlert } from 'lucide-react';
+import { LockKeyhole, LogOut } from 'lucide-react';
 
 export const AppLayout: React.FC = () => {
   const location = useLocation();
@@ -17,7 +17,8 @@ export const AppLayout: React.FC = () => {
   );
   const user = getCurrentUser();
   const deviceId = getOrCreateDeviceId();
-  const [systemAccess, setSystemAccess] = useState<'checking' | 'open' | 'locked' | 'unavailable'>('checking');
+  const [systemLocked, setSystemLocked] = useState(false);
+  const [lockReason, setLockReason] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -28,23 +29,25 @@ export const AppLayout: React.FC = () => {
           cache: 'no-store',
         });
         const status = await response.json().catch(() => ({}));
-        if (!active) return;
-        if (!response.ok || status.available !== true) {
-          setSystemAccess('unavailable');
-        } else if (status.locked && !status.ownerAccess) {
-          setSystemAccess('locked');
-        } else {
-          setSystemAccess('open');
-        }
+        if (!active || !response.ok) return;
+        setSystemLocked(status.locked === true && status.ownerAccess !== true);
+        setLockReason(String(status.reason || ''));
       } catch {
-        if (active) setSystemAccess('unavailable');
+        // A station that cannot reach the edge keeps its workspace: the edge is what refuses a write
+        // during a freeze, and this screen only explains why nothing is saving.
       }
     };
     void checkSystemAccess();
-    const timer = window.setInterval(checkSystemAccess, 5000);
+    const timer = window.setInterval(checkSystemAccess, 60000);
+    const onOwnerState = (event: Event) => {
+      const detail = (event as CustomEvent<{ frozen?: boolean }>).detail;
+      setSystemLocked(Boolean(detail && detail.frozen));
+    };
+    window.addEventListener('owner_state', onOwnerState);
     return () => {
       active = false;
       window.clearInterval(timer);
+      window.removeEventListener('owner_state', onOwnerState);
     };
   }, [user?.email]);
 
@@ -139,31 +142,27 @@ export const AppLayout: React.FC = () => {
         </main>
       </div>
 
-      {systemAccess !== 'open' && (
+      {systemLocked && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#0B1118]/90 p-5 backdrop-blur-sm" role="alertdialog" aria-modal="true" aria-labelledby="system-access-title">
           <div className="w-full max-w-md rounded-3xl border border-white/10 bg-white p-7 text-center shadow-2xl">
-            <div className={`mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl ${systemAccess === 'locked' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'}`}>
-              {systemAccess === 'checking' ? <LoaderCircle className="h-7 w-7 animate-spin" /> : systemAccess === 'locked' ? <LockKeyhole className="h-7 w-7" /> : <ShieldAlert className="h-7 w-7" />}
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-100 text-rose-700">
+              <LockKeyhole className="h-7 w-7" />
             </div>
-            <h1 id="system-access-title" className="text-xl font-black text-[#0B1118]">
-              {systemAccess === 'checking' ? 'Checking system access' : systemAccess === 'locked' ? 'System locked' : 'System access unavailable'}
-            </h1>
+            <h1 id="system-access-title" className="text-xl font-black text-[#0B1118]">System locked</h1>
             <p className="mt-2 text-sm font-medium leading-6 text-[#5C6B51]">
-              {systemAccess === 'checking'
-                ? 'The server is verifying the global lock before opening the workspace.'
-                : systemAccess === 'locked'
-                  ? 'The system owner has locked access. Contact the owner to unlock it.'
-                  : 'The server could not confirm the lock state. Reconnect and try again.'}
+              The owner has shut the system down. Records already sent are held on this station and go
+              through on their own when it is lifted. Contact the owner to unlock it.
             </p>
-            {systemAccess !== 'checking' && (
-              <button
-                type="button"
-                onClick={() => { setCurrentUser(null); navigate('/login', { replace: true }); }}
-                className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#0B1118] px-4 py-2.5 text-xs font-black text-white hover:bg-black"
-              >
-                <LogOut className="h-4 w-4" /> Sign out
-              </button>
+            {lockReason && (
+              <p className="mt-2 text-sm font-bold text-rose-700">Reason: {lockReason}</p>
             )}
+            <button
+              type="button"
+              onClick={() => { setCurrentUser(null); navigate('/login', { replace: true }); }}
+              className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#0B1118] px-4 py-2.5 text-xs font-black text-white hover:bg-black"
+            >
+              <LogOut className="h-4 w-4" /> Sign out
+            </button>
           </div>
         </div>
       )}

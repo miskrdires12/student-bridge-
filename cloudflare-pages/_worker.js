@@ -4382,6 +4382,28 @@ export default {
     // -------------------------------------------------------------------------
     // 0. OWNER LOCKDOWN SWITCH
     // -------------------------------------------------------------------------
+    // The one question a station may ask without a session: is the owner holding the system shut?
+    // Who owns the switch and how it moves stays behind /api/system/lockdown; this only reports.
+    if (url.pathname === "/api/system/status" && request.method === "GET") {
+      const statusUser = await authenticateRequest(request).catch(() => null);
+      const statusState = await readLockdownState(env, true);
+      const statusSecret = await readOwnerControl(env, OWNER_CONTROL_KEYS.secret);
+      let statusOwner = false;
+      if (statusUser && statusUser.authLevel === "token" && statusUser.role === "SUPER_ADMIN") {
+        const statusAccounts = await readOwnerAccounts(env);
+        const statusIdentity = String(statusUser.email || statusUser.username || "").toLowerCase().trim();
+        statusOwner = statusAccounts.has(statusIdentity) || statusAccounts.has(statusIdentity.split("@")[0]);
+      }
+      return jsonReply({
+        available: true,
+        locked: statusState.frozen === true,
+        ownerAccess: statusOwner,
+        reason: statusState.frozen === true ? String(statusState.reason || "") : "",
+        passphraseSet: Boolean(statusSecret && statusSecret.digest),
+        checkedAt: new Date().toISOString()
+      }, 200, { "Cache-Control": "no-store" });
+    }
+
     if (url.pathname === "/api/system/lockdown" && request.method === "GET") {
       const lockUser = await authenticateRequest(request);
       const lockGate = requireTokenSession(lockUser, ["SUPER_ADMIN"]);
